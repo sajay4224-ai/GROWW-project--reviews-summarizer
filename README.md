@@ -12,7 +12,10 @@ Summarize Google Play Store reviews of the Groww app weekly and deliver a one-pa
 
 ## Status
 
-Phase 0 (foundations) is built: project setup, config loading and validation, the Gemini credential check, PII-safe logging, and IST / ISO week handling. The pipeline itself comes in the next phases.
+- **Phase 0 (foundations):** project setup, config loading and validation, the Gemini credential check, PII-safe logging, and IST / ISO week handling.
+- **Phase 1 (ingestion):** reads CSV and JSON review exports from `data/raw/` into normalized records. It detects the encoding (including UTF-16), maps column names through aliases, keeps only allowlisted fields, validates ratings and dates, and keeps the latest version of edited or duplicated reviews.
+
+The remaining phases (privacy scrubbing, the review store, Gemini analysis and delivery) come next.
 
 ## Development
 
@@ -38,6 +41,9 @@ pulse/
   credentials.py   Gemini credential check; values are never shown
   logs.py          JSON logs with run IDs; PII redacted from output
   weeks.py         IST dates and ISO 8601 weeks
+  models.py        the normalized review record
+  ingest.py        export files → reviews, with an ingestion report
+  language.py      language detection and the themable rule
 tests/             one test file per module; a shared check fails any test that logs PII
 ```
 

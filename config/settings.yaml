@@ -10,8 +10,9 @@ ingestion:
   delete_raw_after_ingest: true   # EC-PII-12; set false and give archive_dir to keep files
   archive_dir: null               # must be outside the repository if used
   max_invalid_row_share: 0.05     # flag the run above this (EC-IN-07)
+  naive_timestamp_timezone: UTC   # zone for timestamps that carry none (EC-IN-08); check per source
   column_aliases:                 # source column names → normalized field (EC-IN-05)
-    review_id: [Review ID, review_id, reviewId, id]
+    review_id: [Review ID, review_id, reviewId, id, Review Link]   # only ever stored hashed
     rating: [Star Rating, rating, score, stars]
     title: [Review Title, title]
     text: [Review Text, text, content, review]
@@ -49,10 +50,10 @@ pulse:
   target_words: 230              # aim lower to leave a margin (EC-RN-05)
 
 llm:
-  backend: vertex                # vertex or developer — pending decision, see docs/decisions.md
+  backend: developer             # vertex or developer (paid API key) — pending, see docs/decisions.md
   free_tier: false               # must stay false (EC-LLM-11)
-  models:                        # pending decision: confirm the IDs available to the project
-    reasoning: gemini-2.5-pro    # discovery, quotes, actions
+  models:                        # Gemini 2.5 Flash for every step (decided)
+    reasoning: gemini-2.5-flash  # discovery, quotes, actions
     bulk: gemini-2.5-flash       # batched assignment, small checks
   temperature: 0.2
   max_tokens_per_run: 2000000    # EC-LLM-07

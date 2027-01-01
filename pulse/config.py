@@ -17,6 +17,7 @@ import re
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from pydantic import (
@@ -69,7 +70,17 @@ class IngestionSettings(_Strict):
     delete_raw_after_ingest: bool
     archive_dir: Path | None = None
     max_invalid_row_share: Share
+    naive_timestamp_timezone: str = "UTC"
     column_aliases: dict[str, list[str]]
+
+    @field_validator("naive_timestamp_timezone")
+    @classmethod
+    def _known_zone(cls, name: str) -> str:
+        try:
+            ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown IANA timezone {name!r}") from exc
+        return name
 
     @field_validator("column_aliases")
     @classmethod
