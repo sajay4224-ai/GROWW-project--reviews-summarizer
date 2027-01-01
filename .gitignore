@@ -1,0 +1,24 @@
+# Review data and pipeline output never go into git (EC-PII-12)
+data/
+output/
+
+# Secrets (EC-SEC-04)
+.env
+.env.*
+*.token.json
+token.json
+credentials.json
+service-account*.json
+
+# Python and tooling caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/

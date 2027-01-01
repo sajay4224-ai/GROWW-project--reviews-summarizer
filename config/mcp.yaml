@@ -1,0 +1,24 @@
+# Connection to the team's gmail-docs-mcp server (architecture §6).
+# The server is installed in Phase 11. Until then this file is a template:
+# the placeholders below deliberately fail validation, so nothing can be
+# delivered to a wrong document or recipient by accident.
+
+server:
+  command: ~/tools/MCP-server/.venv/bin/gmail-docs-mcp   # started over stdio
+  args: []
+  env:                           # passed to the server subprocess only
+    GOOGLE_TOKEN_FILE: ~/.config/gmail-docs-mcp/token.json
+    GOOGLE_CLIENT_SECRETS_FILE: ~/.config/gmail-docs-mcp/credentials.json
+  start_timeout_seconds: 20
+  call_timeout_seconds: 60
+
+tools:                           # the allowlist: nothing else is ever called
+  docs_append: append_to_google_doc
+  create_draft: create_gmail_draft
+
+docs:
+  document_id: ""                # TODO: URL of the running pulse document (Phase 11)
+
+gmail:
+  to: []                         # TODO: recipient address or alias (pending decision)
+  html: false

@@ -1,0 +1,62 @@
+# Groww Review Pulse settings. Loaded and validated at start-up (pulse/config.py).
+# Unknown keys are rejected, so a typo fails loudly instead of being ignored.
+
+window:
+  weeks: 12                    # 8–12 weeks of reviews (problem statement)
+
+ingestion:
+  raw_dir: data/raw
+  processed_dir: data/processed
+  delete_raw_after_ingest: true   # EC-PII-12; set false and give archive_dir to keep files
+  archive_dir: null               # must be outside the repository if used
+  max_invalid_row_share: 0.05     # flag the run above this (EC-IN-07)
+  column_aliases:                 # source column names → normalized field (EC-IN-05)
+    review_id: [Review ID, review_id, reviewId, id]
+    rating: [Star Rating, rating, score, stars]
+    title: [Review Title, title]
+    text: [Review Text, text, content, review]
+    review_date: [Review Submit Date and Time, Review Submit Millis Since Epoch, date, at, review_date]
+    last_updated: [Review Last Update Date and Time, Review Last Update Millis Since Epoch, last_updated, updated_at]
+    app_version: [App Version Name, app_version, appVersion, reviewCreatedVersion]
+
+filtering:
+  min_words: 3                           # shorter reviews count for statistics only (EC-DATA-07)
+  themable_languages: [en, hinglish]     # others count for statistics only (EC-DATA-06)
+  max_chars_for_assignment: 2000         # EC-DATA-08
+  retention_weeks: 16
+  min_reviews_for_pulse: 20              # below this, rank over 4 weeks (EC-DATA-02)
+
+themes:
+  max_themes: 5
+  unassigned_flag_share: 0.20    # EC-TH-06
+  dominant_theme_share: 0.80     # EC-TH-04
+  overlap_flag_share: 0.50       # EC-TH-02
+
+ranking:
+  rise_boost: 0.5                # score multiplier bonus for rising themes
+  min_volume_for_trend: 5        # EC-RK-06
+  baseline_weeks: 4
+  spike_multiplier: 5            # a day over 5× the trailing daily median… (EC-DATA-04)
+  spike_min_reviews: 30          # …and at least this many reviews
+
+quotes:
+  max_words: 25
+  candidates_per_theme: 10
+  max_redactions: 1              # EC-PII-09
+
+pulse:
+  max_words: 250                 # hard limit (problem statement)
+  target_words: 230              # aim lower to leave a margin (EC-RN-05)
+
+llm:
+  backend: vertex                # vertex or developer — pending decision, see docs/decisions.md
+  free_tier: false               # must stay false (EC-LLM-11)
+  models:                        # pending decision: confirm the IDs available to the project
+    reasoning: gemini-2.5-pro    # discovery, quotes, actions
+    bulk: gemini-2.5-flash       # batched assignment, small checks
+  temperature: 0.2
+  max_tokens_per_run: 2000000    # EC-LLM-07
+  step_timeout_seconds: 300      # EC-LLM-08
+  safety:                        # so angry but normal reviews aren't blocked (EC-LLM-03)
+    harassment: BLOCK_ONLY_HIGH
+    hate_speech: BLOCK_ONLY_HIGH

@@ -971,8 +971,9 @@ Because the server starts over stdio on the same machine, the network and client
 │   ├── decisions.md       # answers to the open decisions (§11)
 │   └── runbook.md         # how to operate the pipeline
 ├── pulse/
-│   ├── config.py          # config + secrets loading and validation
-│   ├── logging.py         # structured logs, no review text
+│   ├── config.py          # config loading and validation
+│   ├── credentials.py     # Gemini credential check (values never shown)
+│   ├── logs.py            # structured logs, no review text
 │   ├── weeks.py           # IST + ISO week utilities
 │   ├── models.py          # normalized record, PulseData, run record
 │   ├── ingest.py          # ReviewSource adapters, encoding, column mapping
