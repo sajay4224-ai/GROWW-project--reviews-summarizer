@@ -1,6 +1,6 @@
 # Review data and pipeline output never go into git (EC-PII-12)
-data/
-output/
+/data/
+/output/
 
 # Secrets (EC-SEC-04)
 .env

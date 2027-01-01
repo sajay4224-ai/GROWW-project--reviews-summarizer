@@ -1,0 +1,209 @@
+# PII test set for pulse/privacy.py (Phase 2).
+#
+# pii:     input → expected output. Every case must be redacted exactly as shown.
+# not_pii: strings that must come out unchanged (EC-PII-08).
+#
+# All personal data here is invented. Add every miss found in the manual review.
+
+pii:
+  # ---- URLs (EC-SEC-02)
+  - ["check http://bit.ly/3xYzAbC for free money", "check [redacted] for free money"]
+  - ["visit https://groww-refund.help/claim?id=123 now", "visit [redacted] now"]
+  - ["go to www.freestocks.xyz", "go to [redacted]"]
+  - ["join t.me/stockstips for tips", "join [redacted] for tips"]
+  - ["download from tinyurl.com/abcd", "download from [redacted]"]
+  - ["my site rahulinvests.in is better", "my site [redacted] is better"]
+  - ["hxxps://phish.example.com/login", "[redacted]"]
+  - ["See https://play.google.com/store/apps/details?id=x.", "See [redacted]"]
+  - ["refer link: https://app.groww.in/ref/AB12CD", "refer link: [redacted]"]
+  - ["contact via wa.me/919876543210", "contact via [redacted]"]
+
+  # ---- UPI and IFSC (EC-PII-04)
+  - ["send to rahul.sharma@okhdfcbank please", "send to [redacted] please"]
+  - ["my upi 9876543210@ybl is not working", "my upi [redacted] is not working"]
+  - ["paid to priya@paytm but no credit", "paid to [redacted] but no credit"]
+  - ["upi id amitk@oksbi failed", "upi id [redacted] failed"]
+  - ["vpa rk_1990@axl rejected", "vpa [redacted] rejected"]
+  - ["IFSC HDFC0001234 not accepted", "IFSC [redacted] not accepted"]
+  - ["ifsc sbin0004567 shows invalid", "ifsc [redacted] shows invalid"]
+  - ["bank ICIC0000123 branch issue", "bank [redacted] branch issue"]
+
+  # ---- Emails (EC-PII-01)
+  - ["mail me at someone.name@gmail.com", "mail me at [redacted]"]
+  - ["I wrote to support@groww.in twice", "I wrote to [redacted] twice"]
+  - ["contact a.b+test@yahoo.co.in", "contact [redacted]"]
+  - ["email: user_123@outlook.com.", "email: [redacted]."]
+  - ["Rohit.K@company.co replied late", "[redacted] replied late"]
+  - ["my id is xyz99@hotmail.com thanks", "my id is [redacted] thanks"]
+
+  # ---- Phone numbers (EC-PII-02)
+  - ["call me on +91 98765 43210", "call me on [redacted]"]
+  - ["my number 9876543210 got spam", "my number [redacted] got spam"]
+  - ["ph: 098765 43210", "ph: [redacted]"]
+  - ["reach 98765-43210 anytime", "reach [redacted] anytime"]
+  - ["+919812345678 is my whatsapp", "[redacted] is my whatsapp"]
+  - ["91-9812345678 registered mobile", "[redacted] registered mobile"]
+  - ["office 022-24567890 no answer", "office [redacted] no answer"]
+  - ["landline 080 12345678", "landline [redacted]"]
+  - ["toll free 1800 123 4567 useless", "toll free [redacted] useless"]
+  - ["call +1 415 555 0134 from US", "call [redacted] from US"]
+  - ["uk number +44 20 7946 0958", "uk number [redacted]"]
+  - ["987 654 3210 is mine", "[redacted] is mine"]
+  - ["9 8 7 6 5 4 3 2 1 0", "[redacted]"]
+  - ["mob.9876543210", "mob.[redacted]"]
+
+  # ---- PAN, Aadhaar and long numbers (EC-PII-03, EC-DATA-10)
+  - ["PAN ABCDE1234F not verified", "PAN [redacted] not verified"]
+  - ["my pan abcde1234f", "my pan [redacted]"]
+  - ["aadhaar 1234 5678 9012 linked", "aadhaar [redacted] linked"]
+  - ["aadhar no 123456789012", "aadhar no [redacted]"]
+  - ["account 50100123456789 frozen", "account [redacted] frozen"]
+  - ["demat 1208160012345678 not opened", "demat [redacted] not opened"]
+  - ["client id 123456789 blocked", "client id [redacted] blocked"]
+  - ["ticket 1234567890 no response", "ticket [redacted] no response"]
+  - ["already raised ticket #987654321, no response", "already raised ticket #[redacted], no response"]
+  - ["a/c 1234-5678-9012-34", "a/c [redacted]"]
+  - ["card 4111 1111 1111 1111 charged", "card [redacted] charged"]
+  - ["order 2026123045678 stuck", "order [redacted] stuck"]
+  - ["masked 98XXXXXX10 shown", "masked [redacted] shown"]
+  - ["ref no. 0987654321", "ref no. [redacted]"]
+  - ["UTR 412345678901 not credited", "UTR [redacted] not credited"]
+
+  # ---- Spelled-out and "at / dot" forms (EC-PII-07)
+  - ["call nine eight seven six five four three two one zero", "call [redacted]"]
+  - ["number is nine eight seven, six five four, three two one", "number is [redacted]"]
+  - ["double nine eight seven six five four", "[redacted]"]
+  - ["rahul dot sharma at gmail dot com", "[redacted]"]
+  - ["mail priya(at)yahoo(dot)com", "mail [redacted]"]
+  - ["write to amit [at] outlook [dot] com", "write to [redacted]"]
+  - ["nau aath saat chhe paanch char", "[redacted]"]
+
+  # ---- Names (EC-PII-05)
+  - ["Rahul from support was rude", "[redacted] from support was rude"]
+  - ["rahul from customer care hung up", "[redacted] from customer care hung up"]
+  - ["agent Priya closed my ticket", "agent [redacted] closed my ticket"]
+  - ["the executive named Sandeep Kumar was helpful", "the executive named [redacted] was helpful"]
+  - ["I am Rahul Sharma and my KYC is stuck", "I am [redacted] and my KYC is stuck"]
+  - ["My name is Kavya, please help", "My name is [redacted], please help"]
+  - ["my name is john and nobody replied", "my name is [redacted] and nobody replied"]
+  - ["This is Amit, long time user", "This is [redacted], long time user"]
+  - ["Myself Neha, facing issue in SIP", "Myself [redacted], facing issue in SIP"]
+  - ["Please fix soon. Regards, Vikram", "Please fix soon. Regards, [redacted]"]
+  - ["Fix the app. Thanks - Suresh Iyer", "Fix the app. Thanks - [redacted]"]
+  - ["Mr. Sharma told me to wait", "Mr. [redacted] told me to wait"]
+  - ["Mrs Gupta from Groww called", "Mrs [redacted] from Groww called"]
+  - ["spoke to rm anil twice", "spoke to rm [redacted] twice"]
+  - ["Ankit Verma was very polite", "[redacted] was very polite"]
+  - ["thanks to Pooja for the quick help", "thanks to [redacted] for the quick help"]
+  - ["Deepak at helpdesk solved it", "[redacted] at helpdesk solved it"]
+  - ["support person Rohit said 3 days", "support person [redacted] said 3 days"]
+  - ["staff member Imran ignored me", "staff member [redacted] ignored me"]
+  - ["mera naam Sunil hai, paisa nahi aaya", "mera naam [redacted] hai, paisa nahi aaya"]
+  - ["Shah from the team", "[redacted] from the team"]
+  - ["Kiran from Groww team called me", "[redacted] from Groww team called me"]
+
+  - ["Sir, agent Meena did not return my call", "Sir, agent [redacted] did not return my call"]
+  - ["Regards,\nArjun Mehta", "Regards,\n[redacted]"]
+  - ["thank you Sneha Reddy", "thank you [redacted]"]
+  - ["Rm Vivek promised a callback", "Rm [redacted] promised a callback"]
+  - ["executive Farhan from support hung up", "executive [redacted] from support hung up"]
+  - ["Nikhil, the advisor, gave wrong info", "[redacted], the advisor, gave wrong info"]
+
+  - ["ALAMGIR KABIR village road, Bishalgarh, Tripura-799102 IND", "[redacted]"]
+  - ["ship to 12 MG Road, Bengaluru 560001", "[redacted]"]  # the address rule takes the whole clause
+  - ["my pincode 400001 not serviceable", "my [redacted] not serviceable"]
+  - ["ticket number 28105753 check immediately", "ticket number [redacted] check immediately"]
+  - ["Follow Up 28433904 please", "Follow Up [redacted] please"]
+  - ["not working since 2 hours 28114531", "not working since 2 hours [redacted]"]
+  - ["RAHUL from support never called", "[redacted] from support never called"]
+
+  - ["Thank you yours Obediently Snahashish Das 16-12-2026", "Thank you yours Obediently [redacted] 16-12-2026"]
+  - ["kunal help kare", "[redacted] help kare"]
+  - ["very good Amrinder Singh", "very good [redacted]"]
+  - ["partner Tanvir helped", "partner [redacted] helped"]
+
+  # ---- Several kinds together
+  - ["I am Rahul, call 9876543210 or mail r.s@gmail.com", "I am [redacted], call [redacted] or mail [redacted]"]
+  - ["PAN ABCDE1234F, upi rs@okaxis, see bit.ly/x1", "PAN [redacted], upi [redacted], see [redacted]"]
+  - ["ticket 123456789 by agent Ravi, mail ravi.k@groww.in", "ticket [redacted] by agent [redacted], mail [redacted]"]
+  - ["agent Priya gave number 022-24567890", "agent [redacted] gave number [redacted]"]
+
+not_pii:
+  # Amounts
+  - "lost ₹1,00,000 in F&O"
+  - "charged ₹20 per order"
+  - "withdrew Rs. 5000 yesterday"
+  - "Rs 2,50,000 stuck for 3 days"
+  - "paid 500 rs brokerage"
+  - "INR 12,345.50 debited"
+  - "portfolio of 10 lakh"
+  - "₹1.5 cr mutual fund corpus"
+  - "invested 100000 in nifty"
+  - "brokerage 0.05% is high"
+  - "returns of 12.5% this year"
+  # Dates and times
+  - "since 2026-12-30 not working"
+  - "on 30/12/2026 the app crashed"
+  - "from 05-11-2026 till now"
+  - "at 10:15 am the order failed"
+  - "market opened at 09:15:00"
+  - "2026-12-30 10:15:00 order rejected"
+  - "on 3rd Jan the app froze"
+  # Versions and technical numbers
+  - "after update 7.45.2 app is slow"
+  - "version v8.1.0.2 keeps crashing"
+  - "Android 14 phone, 8 GB RAM"
+  - "error code 502 again"
+  - "error 1015 during login"
+  - "OTP of 6 digits never arrives"
+  # Market words and tickers
+  - "bought 50 shares of TCS"
+  - "NIFTY 50 and BANKNIFTY options"
+  - "RELIANCE and INFY sip"
+  - "IPO of Tata Tech allotted"
+  - "lot size 75 for nifty"
+  - "NSE and BSE both down"
+  # Ordinary review text
+  - "worst app ever"
+  - "good app for beginners"
+  - "I am disappointed with the charges"
+  - "I am very happy with Groww"
+  - "I am unable to withdraw money"
+  - "This is the best app"
+  - "support team did not reply for 5 days"
+  - "customer care is useless"
+  - "nobody from support called back"
+  - "executive was rude and unhelpful"
+  - "agent was helpful"
+  - "the agent did not help at all"
+  - "thanks Groww team"
+  - "Thank you"
+  - "Regards"
+  - "call support, they never answer"
+  - "paisa nahi aaya abhi tak"
+  - "bahut accha app hai"
+  - "rating 1 star because of bugs"
+  - "5 star app"
+  - "top 3 issues: login, kyc, withdrawal"
+  - "Pay 10 times, fail 9 times"
+  - "KYC done in 2 days"
+  - "Upi payment failed"
+  - "help help help"
+  - "I'm stuck at KYC"
+  - "Dear Groww, please fix charts"
+  - "Stay away from groww"
+  - "Keep away from Groww app"
+  - "Shifted from grow to angel one"
+  - "Best app from Groww team"
+  - "bought 1,000 shares of Sunshine Capital"
+  - "charged ₹4,000 brokerage in 20 orders"
+  - "SENSEX 29 Oct 74100 Call"
+  - "VERY BAD APP DONT INSTALL"
+  - "I live in Tripura and use Groww"
+  - "support from Mumbai office is slow"
+  - "harsh charges and hidden fees"
+  - "aman se trading karo"
+  - "ravi ki roshni jaisa app"
+  - "sagar jaisa bada loss"
+  - "iske karan bahut loss hua"
+  - "The AI agent says one thing"

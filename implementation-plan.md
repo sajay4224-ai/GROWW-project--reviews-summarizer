@@ -9,18 +9,23 @@ This plan builds the system described in [architecture.md](architecture.md), pha
 | 0 | Foundations and decisions | Repo skeleton, config, logging, date utilities, decisions recorded | – | 2 days |
 | 1 | Ingestion | Export files → normalized records | 0 | 2 days |
 | 2 | Privacy (PII scrubber) | Scrubbed text, PII test suite | 0 | 2 days |
-| 3 | Review store and filtering | SQLite store with the window of clean reviews | 1, 2 | 1.5 days |
+| 3 | Review store and filtering | Store (SQLite locally, Postgres on Vercel) with the window of clean English reviews | 1, 2 | 1.5 days |
 | 4 | LLM client wrapper | One safe way to call Gemini | 0 | 1.5 days |
 | 5 | Theme discovery and assignment | Versioned taxonomy, cached assignments | 3, 4 | 3 days |
 | 6 | Ranking and statistics | Top 3 themes and headline numbers | 5 | 1.5 days |
 | 7 | Quotes and action ideas | 3 verbatim quotes, 3 actions | 6 | 2.5 days |
 | 8 | Rendering and validation | ≤250-word pulse file | 7 | 1.5 days |
 | 9 | MCP delivery | Delivery code for `gmail-docs-mcp`, built and tested against a fake server | 0 (can run in parallel with 1–8) | 2 days |
-| 10 | Orchestrator, run states and CLI | `run`, `resume`, `--dry-run` | 8, 9 | 2 days |
-| 11 | MCP server install, scheduling and operations | Real `gmail-docs-mcp` installed and signed in, first real delivery, weekly trigger, alerts, runbook | 10 | 2 days |
-| 12 | End-to-end testing, pilot and launch | Signed-off first pulses | 11 | 3 days + 2–3 pilot weeks |
+| 10 | Orchestrator, run states, CLI and API | `run`, `resume`, `--dry-run`; time-budgeted steps; Vercel Python endpoints | 8, 9 | 3 days |
+| 11 | Vercel deployment, MCP server and operations | Back end on Vercel with Postgres and Blob storage, `gmail-docs-mcp` signed in, first real delivery, Vercel Cron, alerts, runbook | 10 | 3 days |
+| 12 | End-to-end testing, pilot and launch | Signed-off first pulses | 11, 13 | 3 days + 2–3 pilot weeks |
+| 13 | Front end on Vercel | Dashboard for runs, pulses and uploads, with sign-in | 10 (can run in parallel with 11) | 3–4 days |
 
 The effort figures are rough estimates for one developer, to help with planning. They assume the open decisions in Phase 0 are answered quickly.
+
+**Status:** Phases 0–3 are built, with tests passing in CI. Phase 13 is numbered last because it was added later; it runs alongside Phase 11 and must be done before launch.
+
+**Deployment:** the front end and the back end both run on **Vercel** (architecture §12). The pipeline stays a plain Python package, with the CLI for local use and thin Vercel functions in front of it.
 
 ```mermaid
 flowchart LR
@@ -37,8 +42,10 @@ flowchart LR
     P7 --> P8[8. Rendering]
     P8 --> P10[10. Orchestrator + CLI]
     P9 --> P10
-    P10 --> P11[11. Install MCP server,<br/>schedule + ops]
+    P10 --> P11[11. Vercel deploy,<br/>MCP server, cron + ops]
+    P10 --> P13[13. Front end<br/>on Vercel]
     P11 --> P12[12. E2E, pilot, launch]
+    P13 --> P12
 ```
 
 ### Milestones
@@ -47,8 +54,8 @@ flowchart LR
 | --- | --- | --- |
 | **M1: Clean data** | Phase 3 | A real export loaded into the store, with PII removed and counts per week. |
 | **M2: First pulse on screen** | Phase 8 | `python -m pulse run --dry-run` prints a real pulse for last week. |
-| **M3: Delivered** | Phase 11 | The real `gmail-docs-mcp` server, installed after the pipeline is built, appends a real section to the pulse document and creates a real Gmail draft. |
-| **M4: Live** | Phase 12 | The weekly schedule is on, and the pilot pulses have been signed off. |
+| **M3: Delivered** | Phase 11 | A run on Vercel uses the real `gmail-docs-mcp` server to append a real section to the pulse document and create a real Gmail draft. |
+| **M4: Live** | Phase 12 | The weekly Vercel Cron schedule is on, the front end is in use, and the pilot pulses have been signed off. |
 
 ### Working rules for every phase
 
@@ -60,6 +67,8 @@ flowchart LR
 ---
 
 ## Phase 0: Foundations and decisions
+
+**Status: done.** Open decisions are tracked in `docs/decisions.md`.
 
 **Goal:** a working project skeleton, with configuration, logging, date handling and the open decisions settled, so later phases don't need to revisit them.
 
@@ -100,6 +109,8 @@ flowchart LR
 
 ## Phase 1: Ingestion
 
+**Status: done.** Also built: text cleaning, and dropping every non-English review (`filtering.languages: [en]`, EC-DATA-06). Tested on the public snapshot: 10,269 rows read, no invalid rows, 9,497 English reviews kept.
+
 **Goal:** read any supported export file into normalized records with only the allowed fields, reliably, whatever the encoding or format quirks.
 
 ### Steps
@@ -132,6 +143,8 @@ flowchart LR
 ---
 
 ## Phase 2: Privacy (PII scrubber)
+
+**Status: done.** Names are found with context patterns and a name list (`pulse/data/names.txt`) rather than a statistical model, to keep the Vercel function small. The test set has 103 PII and 73 non-PII strings. A manual review of 200 scrubbed snapshot reviews found misses (an address with a PIN code, 8-digit ticket numbers, lowercase and Bengali names); all were fixed and added to the test set.
 
 **Goal:** a scrubber that reliably removes personal data from titles and text, with a test suite large enough to trust it.
 
@@ -170,35 +183,38 @@ flowchart LR
 
 ## Phase 3: Review store and filtering
 
-**Goal:** a local store holding the window of clean, deduplicated reviews, ready for analysis.
+**Status: done.** Milestone M1 reached on the public snapshot: weekly counts per star rating in the store match an independent count from the source file, for all 12 weeks.
+
+**Goal:** a store holding the window of clean, deduplicated English reviews, ready for analysis, that works both locally and on Vercel.
 
 ### Steps
 
-1. **SQLite schema** (`pulse/store.py`):
-   - `reviews` (`review_id` PK, rating, title, text, review_date, last_updated, app_version, language, themable, redaction_count, text_hash)
-   - `assignments` (`review_id`, `taxonomy_version`, theme_id, sentiment, prompt_version)
-   - `runs` (run metadata, mirrored from the run record files)
-2. **Upsert:** insert new reviews. For an existing `review_id`, update only if `last_updated` is newer. If the text changed, delete that review's cached assignments. (EC-IN-11, EC-IN-12)
-3. **Near-duplicate removal:** `text_hash` of normalized text (lowercase, no punctuation, no extra spaces). Duplicates count once; the duplicate count goes into the run report. (EC-DATA-05)
-4. **Window filter:** a query helper for "reviews between dates", using IST weeks. The window defaults to 12 weeks, at least 8. If less history exists, use what is there and record the actual window. (EC-DATA-03)
-5. **Language detection:** tag each review. By default English and Hinglish are `themable`; other languages count for statistics only. (EC-DATA-06)
+1. **Schema with SQLAlchemy Core** (`pulse/store.py`), so the same code runs on **SQLite** (local, tests) and **Postgres** (Vercel, from `DATABASE_URL`):
+   - `reviews` (`review_id` PK, rating, title, text, review_date, last_updated, app_version, language, themable, redaction_count, text_hash); dates as epoch milliseconds
+   - `assignments` (`review_id`, `taxonomy_version`, theme_id, sentiment, prompt_version), deleted with their review
+   - `runs` (run metadata, filled in Phase 10)
+2. **Upsert:** insert new reviews. For an existing `review_id`, update only if `last_updated` is newer; an older version never replaces a newer one. If the text changed, delete that review's cached assignments. (EC-IN-11, EC-IN-12)
+3. **Near-duplicate removal:** `text_hash` of normalized text (lowercase, no punctuation, no extra spaces). Duplicates count once for theming and stay in statistics; the count goes into the run report. (EC-DATA-05)
+4. **Window:** the 12-week window ending with the pulse week, in IST weeks. If less history exists, use what is there, record the actual number of weeks and flag `short_history` under 8. (EC-DATA-03)
+5. **Languages:** only English reviews reach the store; ingestion drops the rest (EC-DATA-06).
 6. **Short reviews:** fewer than 3 words or emoji-only → `themable = false`. (EC-DATA-07)
-7. **Long reviews:** store the full text; provide a helper that returns the first 2,000 characters for classification. (EC-DATA-08)
-8. **Retention:** delete reviews older than 16 weeks at the end of each run.
-9. **Store health:** run an integrity check when opening the database. If it fails, back up the file, and rebuild from raw files if they exist; otherwise fail with instructions. (EC-OPS-09)
-10. **Pulse-week check:** a function that returns the number of reviews in the target week. Zero means the run will stop with `SKIPPED_NO_DATA`. (EC-DATA-01)
+7. **Long reviews:** store the full text; `for_assignment()` returns the first 2,000 characters, cut at a word. (EC-DATA-08)
+8. **Retention:** delete reviews older than 16 weeks, with their assignments.
+9. **Store health:** a local SQLite file is integrity-checked when opened. If it is damaged, it is moved aside and the run fails with instructions to rebuild from the exports. (EC-OPS-09)
+10. **Pulse-week check:** the number of reviews in the target week. Zero means the run will stop with `SKIPPED_NO_DATA`. (EC-DATA-01)
 
 ### Tests
 
-- Upsert keeps the newest version and clears stale assignments.
-- Duplicates are counted once.
-- A 5-week history gives a 5-week window, recorded as such.
-- Hindi (Devanagari), Hinglish and emoji-only reviews get the right `themable` value.
-- A corrupted database file is detected.
+- Every store test runs on SQLite, and on Postgres when `PULSE_TEST_DATABASE_URL` is set (CI runs both).
+- Upsert keeps the newest version, ignores older ones, and clears stale assignments only when the text changed.
+- Near-duplicates count once for theming, and every review still counts for statistics.
+- A 5-week history gives a 12-week window with 5 weeks of data, flagged as short.
+- IST week boundaries, counts per week and rating, retention, long-text cutting.
+- A corrupted database file is detected and moved aside.
 
 ### Exit criteria
 
-- [ ] **Milestone M1:** the real sample export is in the store; counts per week and per rating look right when checked by hand against the source file.
+- [x] **Milestone M1:** the public snapshot is in the store; counts per week and per rating match the source file.
 
 ---
 
@@ -441,6 +457,10 @@ Against the fake server:
    - `python -m pulse resume <run-id> [--restart]`: continue from the last good state using the saved JSON. If config changes affect earlier steps, require `--restart`. (EC-OPS-03, EC-MCP-13)
    - `python -m pulse backfill --from YYYY-Www --to YYYY-Www`: run past weeks in order. (EC-OPS-02, EC-OPS-04)
 6. **Exit codes:** 0 for `DELIVERED` or `SKIPPED_NO_DATA`, non-zero for any failure or `PARTIAL`, so schedulers report problems. (EC-OPS-11)
+7. **Storage backends:** run records, week locks (a row with a lease that expires), the taxonomy and rendered pulses go in the database, so the same code works on Vercel. Local runs can still write copies to `output/`. (EC-VER-06)
+8. **Time-budgeted steps:** `advance(run_id, deadline)` runs states until about 80% of the time limit is used, and stops only at the end of a state or of an assignment batch. Delivery always happens in one invocation. (EC-VER-01, EC-VER-02)
+9. **Vercel functions** under `api/`: cron entry point (checks `CRON_SECRET`), start / advance / resume run, list runs, read a pulse, Blob upload token and ingest an upload. Each is a thin wrapper around `pulse/`. (EC-VER-04)
+10. **Blob source:** a `ReviewSource` that reads an uploaded export from private Blob storage and deletes it after a successful ingestion. (EC-PII-12, EC-VER-09)
 
 ### Tests
 
@@ -448,6 +468,8 @@ Against the fake server:
 - A resume from each failure state.
 - Two runs started together for the same week.
 - A backfill of 3 weeks.
+- A run that needs three invocations finishes with the same result as a run in one; a run killed mid-batch resumes without repeating finished batches.
+- Each endpoint refuses requests without the right secret or sign-in.
 
 ### Exit criteria
 
@@ -456,42 +478,44 @@ Against the fake server:
 
 ---
 
-## Phase 11: MCP server install, scheduling and operations
+## Phase 11: Vercel deployment, MCP server and operations
 
-**Goal:** install and sign in the real `gmail-docs-mcp` server now that the pipeline exists, make the first real delivery, then run the pulse every week without anyone starting it, and make sure failures get noticed.
+**Goal:** deploy the back end to Vercel with its database and storage, sign in the real `gmail-docs-mcp` server now that the pipeline exists, make the first real delivery, then run the pulse every week without anyone starting it, and make sure failures get noticed.
 
-### Steps: install the MCP server (after the pipeline is built)
+### Steps: Vercel and the MCP server
 
-1. **Install `gmail-docs-mcp`** on the machine that will run the pipeline, following architecture §6.2: clone [sajay4224-ai/MCP-server](https://github.com/sajay4224-ai/MCP-server), create its virtual environment and `pip install -e .`. Run its own test suite (`pip install -e ".[dev]"`, then `pytest`) to confirm the install.
-2. **Google Cloud setup** (one time): enable the Gmail API and the Google Docs API, configure the OAuth consent screen, create a **Desktop app** OAuth client and save its JSON to `~/.config/gmail-docs-mcp/credentials.json`. If Vertex AI was chosen for Gemini (Phase 0), the same project can be used.
-3. **Sign in** with `gmail-docs-mcp auth`, in a browser, with the Google account that will own the drafts.
-4. **Create the running pulse document** in Google Docs with that account, share it with the stakeholders, and put its URL in `config/mcp.yaml` along with the server's command path.
-5. **Check the connection:** `python -m pulse check-mcp`. It must find `append_to_google_doc` and `create_gmail_draft` with the expected schemas, and the token file.
-6. **Offline integration test:** run the pipeline's delivery tests against the real server with no token, confirming the authentication error is recognized. (EC-MCP-02)
-7. **Smoke test:** a real run with a **test** document and a test recipient: one appended section and one draft, then a rerun that appends and drafts nothing. Remove the test section and draft afterwards.
-8. **First real delivery** (Milestone M3): one real run into the real running document, with the draft to the project owner.
+1. **Vercel project:** create it, connect the repository, and add `vercel.json` (Python functions under `api/`, `maxDuration`, the cron schedule) and `requirements.txt`. Choose the plan (Hobby or Pro, see architecture §11).
+2. **Database and storage:** add Neon Postgres and private Blob storage through the Vercel Marketplace. `DATABASE_URL` and `BLOB_READ_WRITE_TOKEN` are set automatically. Use the pooled connection URL, with one retry after a short wait, because Neon can scale to zero (EC-VER-07). Create the tables and seed the taxonomy from `config/themes.json`. A start-up check refuses to run on Vercel with file-based storage (EC-VER-06).
+3. **Secrets:** add `GEMINI_API_KEY`, `CRON_SECRET`, the internal advance secret, and the MCP token and client JSON as encrypted environment variables. (EC-SEC-04)
+4. **Install `gmail-docs-mcp` in the functions:** list [sajay4224-ai/MCP-server](https://github.com/sajay4224-ai/MCP-server) in `requirements.txt` (the repository must be installable by Vercel's build). Confirm its own test suite passes on a laptop first.
+5. **Google Cloud setup** (one time): enable the Gmail API and the Google Docs API, configure the OAuth consent screen, and create a **Desktop app** OAuth client.
+6. **Sign in on a laptop** with `gmail-docs-mcp auth`, with the Google account that will own the drafts, and copy the token JSON into its Vercel environment variable. (EC-VER-08)
+7. **Create the running pulse document** in Google Docs with that account, share it with the stakeholders, and put its URL in `config/mcp.yaml`.
+8. **Check the connection:** the `check-mcp` endpoint (and `python -m pulse check-mcp` locally) must find `append_to_google_doc` and `create_gmail_draft` with the expected schemas.
+9. **Offline integration test:** run the delivery tests against the real server with no token, confirming the authentication error is recognized. (EC-MCP-02)
+10. **Smoke test on a preview deployment:** a real run with a **test** document and a test recipient: one appended section and one draft, then a rerun that appends and drafts nothing. Remove the test section and draft afterwards.
+11. **First real delivery** (Milestone M3): one real run on production, into the real running document, with the draft to the project owner.
 
 ### Steps: scheduling and operations
 
-9. **Export hand-off:** agree how the weekly export reaches `data/raw/` (who downloads it and when, or an automated copy from the export's storage location using the team's existing access). Document it in the runbook.
-10. **Schedule:** weekly on Monday at 09:00 IST (03:30 UTC), on the machine chosen in Phase 0. (EC-OPS-05)
-    - **On a team member's machine** (cron or a scheduled task): the MCP server and its token are already there.
-    - **In CI** (GitHub Actions): the workflow installs `gmail-docs-mcp`, writes the Google OAuth client file and token from CI secrets to their paths with owner-only permissions, runs the pipeline and deletes them afterwards. The token is created once on a laptop with `gmail-docs-mcp auth`. The Gemini credential also comes from a CI secret.
-11. **Failure alert:** when the run exits non-zero, the job fails and notifies the team. Optionally, the pipeline also creates a "Pulse run failed: <reason>" draft to the same recipient. (EC-OPS-11)
-12. **Gap detection:** each run checks the previous week's run record and notes a missed week in its own record. (EC-OPS-04)
-13. **Token and cost report:** a per-run summary of tokens used, against the budget. (EC-LLM-07)
-14. **Runbook** (`docs/runbook.md`): how to run, resume, backfill and force-unlock; how to handle `DOC_UNCERTAIN` (check the end of the document, then `resume --doc-present` or `--doc-missing`); how to re-pin the taxonomy, rotate the Gemini credential, re-run `gmail-docs-mcp auth` and update the CI secret (EC-MCP-02); and what each failure state means.
+12. **Export hand-off:** agree how each week's export arrives: uploaded on the front end's upload page by a named person, or copied automatically from the export's storage location using the team's existing access. Until then, the public snapshot is used. Document it in the runbook.
+13. **Schedule:** Vercel Cron, `30 3 * * 1` (Monday 09:00 IST). On Hobby it may fire up to 59 minutes late; the week lock makes a duplicate firing harmless. (EC-OPS-05, EC-VER-03)
+14. **Failure alert:** a failed run shows on the front end's runs page and returns an error status that Vercel's alerts pick up. Optionally, the pipeline also creates a "Pulse run failed: <reason>" draft to the same recipient. (EC-OPS-11)
+15. **Gap detection:** each run checks the previous week's run record and notes a missed week in its own record. (EC-OPS-04)
+16. **Token and cost report:** a per-run summary of tokens used, against the budget. (EC-LLM-07)
+17. **Runbook** (`docs/runbook.md`): how to run, resume, backfill and force-unlock, on the front end and locally; how to handle `DOC_UNCERTAIN` (check the end of the document, then `resume --doc-present` or `--doc-missing`); how to re-pin the taxonomy, rotate the Gemini credential, re-run `gmail-docs-mcp auth` and update the Vercel environment variable (EC-MCP-02); and what each failure state means.
 
 ### Tests
 
-- A CI job running the workflow in dry-run mode on fixture data.
+- A dry run on a Vercel preview deployment with the snapshot.
+- A cron request without `CRON_SECRET` is refused (EC-VER-04).
 - A simulated failure produces a failed job and, if enabled, the alert draft (through the fake server).
 
 ### Exit criteria
 
-- [ ] `check-mcp` passes against the real server.
+- [ ] `check-mcp` passes against the real server on Vercel.
 - [ ] **Milestone M3:** a real section is appended to the running document and a real draft is created; a rerun creates no duplicates.
-- [ ] The scheduled job runs successfully in dry-run mode.
+- [ ] The Vercel Cron job runs successfully in dry-run mode.
 - [ ] The runbook has been walked through by someone other than its author.
 
 ---
@@ -524,6 +548,33 @@ Against the fake server:
 
 ---
 
+## Phase 13: Front end on Vercel
+
+**Goal:** a small dashboard where the team starts and follows runs, reads pulses and uploads exports, without a terminal.
+
+*Runs in parallel with Phase 11; needed before launch (Phase 12).*
+
+### Steps
+
+1. **Decide** the framework (Next.js is the usual choice on Vercel) and the sign-in method (Vercel deployment protection, or Google sign-in with an allowlist). See architecture §11.
+2. **Runs page:** each run's week, state, flags and timings; buttons for dry run, run and resume, and the two `DOC_UNCERTAIN` choices. Shows progress while a run advances across invocations.
+3. **Pulse page:** the rendered pulse for a week, exactly as delivered, with its checks and flags.
+4. **Upload page:** the browser uploads an export straight to private Blob storage with a short-lived token, then asks the back end to ingest it. Shows the ingestion report (rows read, kept, dropped by reason). (EC-VER-09)
+5. **Settings page (read-only):** the active config, taxonomy version, and whether each secret is set.
+6. **Privacy:** no page shows stored review text outside published quotes, and there is no export of review data. (EC-VER-05)
+
+### Tests
+
+- Every page and call redirects or fails without sign-in.
+- An upload of a non-CSV/JSON file is refused before ingestion.
+- No response from the back end to the front end contains review text other than published quotes.
+
+### Exit criteria
+
+- [ ] A team member can upload the snapshot, start a dry run, watch it finish and read the pulse, all from the browser.
+
+---
+
 ## Risks
 
 | Risk | Effect | Mitigation |
@@ -535,6 +586,9 @@ Against the fake server:
 | Theme quality is too low | Pulse isn't trusted | The 85% assignment check in Phase 5; taxonomy pinning; pilot feedback loop. |
 | PII slips through | Breaks a hard constraint | Layered defense: allowlisted fields, scrubber, quote rescan, final scan, a manual audit before launch. |
 | LLM costs grow | Budget overrun | Cached assignments, Flash for bulk work, token budget per run, optional Gemini batch mode. |
+| Vercel time limits (300 s on Hobby) | A run can't finish in one invocation | Time-budgeted steps that resume across invocations; cached batches; Pro allows up to 800 s. |
+| `gmail-docs-mcp` can't be installed in Vercel's build (private repository) | No delivery from Vercel | Give the build read access, or publish the server as a package; fallback: run it over HTTP as its own service. |
+| The public snapshot never gets new reviews | Weekly pulses can't be live | Flagged as stale on every run; a weekly source is needed before the schedule goes live (decisions item 1b). |
 
 ---
 
@@ -554,5 +608,6 @@ Every P0 and P1 edge case, and the phase that handles it. P2 cases are handled w
 | 7. Quotes and actions | EC-Q-01, EC-Q-02, EC-Q-03, EC-Q-04, EC-Q-05, EC-Q-06, EC-Q-07, EC-Q-08, EC-Q-09, EC-Q-11, EC-AC-01, EC-AC-02, EC-AC-03, EC-AC-04, EC-AC-06, EC-PII-09, EC-DATA-06, EC-Q-10 (P2), EC-AC-05 (P2) |
 | 8. Rendering | EC-RN-01, EC-RN-02, EC-RN-05, EC-RN-06, EC-RN-07, EC-SEC-03, EC-SEC-06, EC-DATA-02, EC-DATA-03, EC-IN-14, EC-TH-05, EC-RN-03 (P2) |
 | 9. MCP delivery | EC-MCP-01, EC-MCP-02, EC-MCP-03, EC-MCP-04, EC-MCP-05, EC-MCP-06, EC-MCP-07, EC-MCP-08, EC-MCP-09, EC-MCP-11, EC-MCP-13, EC-MCP-14, EC-SEC-05, EC-MCP-12 (P2), EC-MCP-15 (P2) |
-| 10. Orchestrator and CLI | EC-OPS-01, EC-OPS-02, EC-OPS-03, EC-OPS-04, EC-OPS-05, EC-OPS-11, EC-OPS-12, EC-MCP-13, EC-LLM-09, EC-OPS-08 (P2) |
-| 11. Scheduling and ops | EC-OPS-04, EC-OPS-05, EC-OPS-11, EC-LLM-07, EC-MCP-02 |
+| 10. Orchestrator and CLI | EC-OPS-01, EC-OPS-02, EC-OPS-03, EC-OPS-04, EC-OPS-05, EC-OPS-11, EC-OPS-12, EC-MCP-13, EC-LLM-09, EC-VER-01, EC-VER-02, EC-OPS-08 (P2) |
+| 11. Vercel deployment and ops | EC-OPS-04, EC-OPS-05, EC-OPS-11, EC-LLM-07, EC-MCP-02, EC-VER-03, EC-VER-04, EC-VER-06, EC-VER-07, EC-VER-08 |
+| 13. Front end | EC-VER-05, EC-VER-09 |

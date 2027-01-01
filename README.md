@@ -1,6 +1,6 @@
 # GROWW-project--reviews-summarizer
 
-Summarize Google Play Store reviews of the Groww app weekly and deliver a one-page pulse: top themes, real user quotes and three action ideas. The pulse is added to a Google Doc and sent to you as a Gmail draft, through the team's [`gmail-docs-mcp`](https://github.com/sajay4224-ai/MCP-server) server.
+Summarize English Google Play Store reviews of the Groww app weekly and deliver a one-page pulse: top themes, real user quotes and three action ideas. The pulse is added to a Google Doc and sent to you as a Gmail draft, through the team's [`gmail-docs-mcp`](https://github.com/sajay4224-ai/MCP-server) server. The front end and the back end will be deployed on Vercel (see [architecture.md](architecture.md) §12).
 
 ## Documents
 
@@ -13,9 +13,11 @@ Summarize Google Play Store reviews of the Groww app weekly and deliver a one-pa
 ## Status
 
 - **Phase 0 (foundations):** project setup, config loading and validation, the Gemini credential check, PII-safe logging, and IST / ISO week handling.
-- **Phase 1 (ingestion):** reads CSV and JSON review exports from `data/raw/` into normalized records. It detects the encoding (including UTF-16), maps column names through aliases, keeps only allowlisted fields, validates ratings and dates, and keeps the latest version of edited or duplicated reviews.
+- **Phase 1 (ingestion):** reads CSV and JSON review exports into normalized records. It detects the encoding (including UTF-16), maps column names through aliases, keeps only allowlisted fields, cleans the text, validates ratings and dates, keeps the latest version of edited reviews, and **keeps English reviews only**.
+- **Phase 2 (privacy):** removes links, UPI IDs, IFSC codes, emails, phone numbers, PAN, long numbers, addresses, spelled-out numbers and names from titles and text, and deletes raw exports after ingestion.
+- **Phase 3 (review store):** SQLite locally, Postgres on Vercel; upserts with edit handling, the 12-week window, near-duplicate removal, retention and health checks.
 
-The remaining phases (privacy scrubbing, the review store, Gemini analysis and delivery) come next.
+Next: the Gemini wrapper and analysis (Phases 4–8), then delivery, the Vercel deployment and the front end.
 
 ## Development
 
@@ -27,9 +29,10 @@ make install    # pip install -e ".[dev]"
 make test       # pytest
 make lint       # ruff check + format check
 make format     # apply formatting and safe fixes
+make sample-data  # download the public review snapshot into data/raw/ (git-ignored)
 ```
 
-Tests run offline and need no credentials.
+Tests run offline and need no credentials. To also run the store tests on Postgres, set `PULSE_TEST_DATABASE_URL` (for example `postgresql://user:pass@localhost/pulse_test`); CI does this.
 
 ## Layout
 
@@ -43,7 +46,10 @@ pulse/
   weeks.py         IST dates and ISO 8601 weeks
   models.py        the normalized review record
   ingest.py        export files → reviews, with an ingestion report
-  language.py      language detection and the themable rule
+  language.py      language detection, text cleaning, the themable rule
+  privacy.py       the PII scrubber; raw-file disposal
+  store.py         the review store (SQLite / Postgres)
+  data/names.txt   names the scrubber looks for
 tests/             one test file per module; a shared check fails any test that logs PII
 ```
 

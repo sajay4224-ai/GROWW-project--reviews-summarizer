@@ -177,9 +177,15 @@ HINDI = "ऐप बहुत अच्छा है लेकिन KYC मे�
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be"])
 def test_ec_in_04_encodings_keep_hindi_and_emoji(raw: Path, settings, encoding: str) -> None:
-    write_csv(raw / "r.csv", PLAY_CONSOLE_HEADER, [console_row(text=HINDI)], encoding=encoding)
-    result = run(raw, settings)
-    assert result.reviews[0].text == HINDI
+    # Hindi is decoded correctly (checked with Hindi allowed), even though the
+    # default settings then drop it as a non-English review.
+    allow_hindi = settings.filtering.model_copy(update={"languages": ["en", "hi"]})
+    english = "Great app 😊 but KYC “delays” are long"
+    second = console_row(text=english, submitted="2026-12-31T10:00:00Z", link="gp:2")
+    rows = [console_row(text=HINDI), second]
+    write_csv(raw / "r.csv", PLAY_CONSOLE_HEADER, rows, encoding=encoding)
+    result = ingest(raw, settings.ingestion, allow_hindi, now=NOW)
+    assert [r.text for r in result.reviews] == [HINDI, english]
     assert result.reviews[0].language == "hi"
 
 
@@ -277,6 +283,18 @@ def test_ec_in_07_quoted_newlines_and_commas_survive(raw: Path, settings) -> Non
     text = 'Line one, with a comma\nLine two "quoted"'
     write_csv(raw / "r.csv", PLAY_CONSOLE_HEADER, [console_row(text=text)])
     assert run(raw, settings).reviews[0].text == text
+
+
+def test_ec_in_07_doubled_quotes_are_escapes_not_errors(raw: Path, settings) -> None:
+    # A file where a few reviews contain "" escapes used to make the sniffer
+    # turn off double quoting and reject those rows.
+    texts = [f"review number {i} is fine" for i in range(30)]
+    texts[5] = 'the "groww"" itself earns money'
+    texts[9] = 'they said ""wait"" again'
+    write_csv(raw / "r.csv", SIMPLE_HEADER, [simple_row(str(i), t) for i, t in enumerate(texts)])
+    result = run(raw, settings)
+    assert result.report.skipped["malformed_row"] == 0
+    assert 'the "groww"" itself earns money' in {r.text for r in result.reviews}
 
 
 def test_ec_in_07_wrong_field_count_skipped_and_counted(raw: Path, settings) -> None:
@@ -443,8 +461,8 @@ def test_json_export_is_read(raw: Path, settings) -> None:
     ]
     (raw / "reviews.json").write_text(json.dumps({"reviews": data}), encoding="utf-8")
     result = run(raw, settings)
-    assert [r.rating for r in result.reviews] == [1, 5]
-    assert result.reviews[1].language == "hinglish"
+    assert [r.rating for r in result.reviews] == [1]  # the Hinglish review is dropped
+    assert result.report.skipped["other_language"] == 1
     assert result.report.skipped["malformed_row"] == 1
     assert "A Person" not in json.dumps([r.model_dump(mode="json") for r in result.reviews])
 
@@ -457,21 +475,55 @@ def test_invalid_json_file_fails_clearly(raw: Path, settings) -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "language", "themable"),
+    ("text", "language"),
     [
-        ("KYC verification is stuck for a week", "en", True),
-        ("paise nikal nahi rahe hai", "hinglish", True),
-        ("ऐप बहुत अच्छा है", "hi", False),
-        ("good", "en", False),
-        ("😡😡😡", "und", False),
-        ("worst app", "en", False),
+        ("KYC verification is stuck for a week", "en"),
+        ("good", "en"),
+        ("paise nikal nahi rahe hai", "hinglish"),
+        ("sir mera groww ka account open nahi ho raha pls kuch kijiye", "hinglish"),
+        ("e vaai app work korche na update korar poreo sob data vul", "hinglish"),
+        ("ऐप बहुत अच्छा है", "hi"),
+        ("অ্যাপ ভালো না", "bn"),
+        ("😡😡😡", "und"),
+        ("12345", "und"),
+        ("very nice aap", "en"),  # "aap" is usually a misspelling of "app"
+        ("India ka best", "hinglish"),
+        ("grow chart ko or achcha kro", "hinglish"),
+        ("csbaacc za d cs c dsebzas cs d xx", "und"),
+        ("My SIP was debited twice this month", "en"),
+        ("the app is ok but charts lag", "en"),
     ],
 )
-def test_language_and_themable(raw: Path, settings, text, language, themable) -> None:
-    write_csv(raw / "r.csv", SIMPLE_HEADER, [simple_row("1", text)])
-    review = run(raw, settings).reviews[0]
-    assert (review.language, review.themable) == (language, themable)
+def test_language_detection(text: str, language: str) -> None:
     assert detect_language(text) == language
+
+
+def test_only_english_reviews_are_kept(raw: Path, settings) -> None:
+    texts = [
+        "KYC verification is stuck for a week",
+        "worst app",
+        "paise nikal nahi rahe hai",
+        "ऐप बहुत अच्छा है",
+        "😡😡😡",
+        "The app is very slow during market hours",
+    ]
+    write_csv(raw / "r.csv", SIMPLE_HEADER, [simple_row(str(i), t) for i, t in enumerate(texts)])
+    result = run(raw, settings)
+    kept = {r.text: r.themable for r in result.reviews}
+    assert kept == {
+        "KYC verification is stuck for a week": True,
+        "worst app": False,  # English, but too short to theme (EC-DATA-07)
+        "The app is very slow during market hours": True,
+    }
+    assert {r.language for r in result.reviews} == {"en"}
+    assert result.report.skipped["other_language"] == 3
+    assert result.report.invalid_rows == 0  # dropping other languages isn't an error
+
+
+def test_text_is_cleaned(raw: Path, settings) -> None:
+    messy = "  Orders\u200b  keep   failing\r\n\r\n\r\n\r\nplease\tfix  "
+    write_csv(raw / "r.csv", SIMPLE_HEADER, [simple_row("1", messy)])
+    assert run(raw, settings).reviews[0].text == "Orders keep failing\n\nplease fix"
 
 
 def test_title_only_review_uses_title_as_text(raw: Path, settings) -> None:

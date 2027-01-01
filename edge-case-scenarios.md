@@ -33,6 +33,7 @@ Every P0 and P1 case gets at least one automated test.
 | J. MCP delivery | EC-MCP-01 … 15 | 5 | 8 | 2 |
 | K. Orchestration and operations | EC-OPS-01 … 12 | 2 | 8 | 2 |
 | L. Security | EC-SEC-01 … 06 | 4 | 2 | 0 |
+| M. Deployment on Vercel | EC-VER-01 … 09 | 6 | 3 | 0 |
 
 ---
 
@@ -61,7 +62,7 @@ Every P0 and P1 case gets at least one automated test.
 | --- | --- | --- | --- | --- |
 | EC-PII-01 | Review text contains an email address. | Replace it with `[redacted]` before storage. | §3.2 | P0 |
 | EC-PII-02 | Review text contains a phone number: `+91 98xxxxxxxx`, `098…`, with spaces or dashes. | Replace with `[redacted]`. | §3.2 | P0 |
-| EC-PII-03 | Review text contains a PAN (`ABCDE1234F` pattern), an Aadhaar-like 12-digit number, or a demat, bank account or client ID. | Replace with `[redacted]`. Any run of 9 or more digits is redacted. | §3.2 | P0 |
+| EC-PII-03 | Review text contains a PAN (`ABCDE1234F` pattern), an Aadhaar-like 12-digit number, or a demat, bank account or client ID. | Replace with `[redacted]`. Any run of 9 or more digits (spaced or not), and any unbroken run of 8 digits (ticket numbers), is redacted. | §3.2 | P0 |
 | EC-PII-04 | Review text contains a UPI ID (`name@okbank`) or an IFSC code. | Replace with `[redacted]`. UPI IDs are matched before emails, because both contain `@`. | §3.2 | P0 |
 | EC-PII-05 | The reviewer states their own name, or names a support agent or employee ("Rahul from support was rude"). | Redact personal names found by a name-detection step, with a high-recall setting. A name in a quote causes the quote to be rejected, even if detection missed it in storage (checked again in EC-Q-05). | §3.2 | P0 |
 | EC-PII-06 | PII is in the **title** rather than the text. | Titles go through exactly the same scrubber as the text. | §3.2 | P0 |
@@ -81,7 +82,7 @@ Every P0 and P1 case gets at least one automated test.
 | EC-DATA-03 | Less history than 8 weeks is available (new export, first run). | Use what is available. Record the actual window in the run record and show it in the header. No week-over-week trend is shown until 2 full weeks exist. | New | P1 |
 | EC-DATA-04 | Review bombing: a sudden spike, for example 10× the usual 1-star reviews in one day, often about a single outage. | Detect spikes with a daily volume check against the trailing median. Still report the theme, with a "spike on <date>" marker, so the pulse doesn't become only about one event without saying so. | New | P1 |
 | EC-DATA-05 | Spam or copy-paste reviews: the same text posted many times. | Near-duplicates are removed by normalized text hash. They count once for theming, and the duplicate count is recorded. | §3.3 | P1 |
-| EC-DATA-06 | Reviews in Hindi (Devanagari script) or other Indian languages. | Configurable. Default: keep English and Hinglish (Hindi in Latin script) for theming, and count other languages for statistics only. Quotes are only taken from English or Hinglish reviews, so stakeholders can read them. | §3.3 | P1 |
+| EC-DATA-06 | Reviews in Hindi (Devanagari script), Hinglish (Hindi in Latin script) or other languages. | **Only English reviews are used.** Every other language, Hinglish and romanized Bengali included, is dropped at ingestion, counted as `other_language` in the ingestion report, and never stored, themed or counted in statistics. The list of kept languages is configurable (`filtering.languages`, default `[en]`). | §3.3 | P1 |
 | EC-DATA-07 | Emoji-only reviews, or single words ("good", "worst"). | Marked `themable=false`. They count toward rating statistics only. | §4.2 | P1 |
 | EC-DATA-08 | Very long reviews (over 2,000 characters). | Cut to the first 2,000 characters for theme assignment, to keep batches a predictable size. The full text is kept for quote matching. | New | P2 |
 | EC-DATA-09 | The rating and the text disagree: a 5-star review full of complaints, or a 1-star review that praises the app. | Sentiment comes from the LLM's reading of the text (set during assignment), not from the star rating alone. Ranking uses both. | §3.5 | P1 |
@@ -219,6 +220,22 @@ Every P0 and P1 case gets at least one automated test.
 | EC-SEC-05 | The MCP server command in config points at a different, untrusted program. | The command path comes only from `config/mcp.yaml` under version control, and the pre-flight checks the server reports itself as `gmail-docs` with the expected tools. (If the server is ever run remotely over HTTP, require an `https://` URL.) | §6.4 | P1 |
 | EC-SEC-06 | A review contains a spreadsheet formula (`=HYPERLINK(...)`), which matters if a pulse or data file is later opened in Sheets. | Any CSV the project writes prefixes cells starting with `=`, `+`, `-` or `@` with a single quote. | New | P0 |
 
+## M. Deployment on Vercel
+
+The front end and the back end both run on Vercel (architecture §12). These cases come from its serverless model: functions with a time limit, no lasting file system, and cron.
+
+| ID | Scenario | Expected behavior | Arch | Priority |
+| --- | --- | --- | --- | --- |
+| EC-VER-01 | A run needs longer than one function invocation may last (300 s on Hobby, 800 s on Pro), for example the first run, which classifies the whole 12-week window. | The run advances in **steps with a time budget**: each invocation stops at a safe state boundary before the limit, saves the run state in Postgres and starts the next invocation. Theme assignment saves each finished batch, so no work is repeated. | §12.3 | P0 |
+| EC-VER-02 | An invocation is killed mid-step (time limit, crash, redeploy). | State is committed only at step boundaries and finished batches are cached, so the next invocation redoes at most one batch. The week lock is a lease that expires. An append interrupted after sending leads to `DOC_UNCERTAIN`, as in EC-MCP-06. | §12.3 | P0 |
+| EC-VER-03 | Cron fires late (up to 59 minutes on Hobby), or the same schedule fires twice. | The target week comes from the IST clock, so a late start targets the same week. The week lock and the "already delivered" check stop a second run from publishing twice. | §12.4 | P1 |
+| EC-VER-04 | Someone outside the team calls the cron or run endpoints. | The cron endpoint requires Vercel's `CRON_SECRET` bearer token. Every other back-end endpoint requires a signed-in team member. Without them, requests get 401 and nothing runs. | §12.5 | P0 |
+| EC-VER-05 | The front end exposes review data, or lets anyone upload files. | The front end shows only pulses, counts, flags and run states, never stored review text outside the published quotes. Uploads need sign-in, go to private Blob storage, and are deleted after ingestion (EC-PII-12). | §12.2 | P0 |
+| EC-VER-06 | Code assumes a writable project folder (`output/`, `data/`, writing `config/themes.json`), which a deployment doesn't have. | All state lives in Postgres and Blob storage. Only `/tmp` is written, and only for the MCP server's token during delivery. The taxonomy is stored in the database; the committed `themes.json` is only the starting or pinned version. A start-up check refuses to run on Vercel with file-based storage. | §12.2 | P0 |
+| EC-VER-07 | Many short-lived invocations exhaust database connections, or the database is slow to wake up (Neon scales to zero). | Use the pooled connection URL, one connection per invocation, and retry a failed connection once with a short wait before failing the step. | §12.2 | P1 |
+| EC-VER-08 | The MCP server needs its Google token on a machine without a home folder. | The token JSON is kept in an encrypted Vercel environment variable, written to a private `/tmp` file (owner-only) just before delivery and deleted right after. A revoked token fails as EC-MCP-02. | §12.6 | P0 |
+| EC-VER-09 | An export is too large to upload through a function (Vercel limits request bodies to a few MB). | The browser uploads straight to Blob storage with a short-lived upload token; the function only receives the Blob's address. | §12.2 | P1 |
+
 ---
 
 ## Changes this implies for the architecture
@@ -234,3 +251,4 @@ These **New** behaviors should be added to [architecture.md](architecture.md):
 7. **LLM:** prompt-injection defense, token budget per run, isolating safety blocks by splitting batches.
 8. **MCP:** no blind retry of appends, skipping already-delivered weeks, handling a deleted document, refusing `send_email`.
 9. **Operations:** per-week lock, config and secret validation at start-up, `--dry-run`, prompt versioning, failure alerts.
+10. **Vercel deployment:** time-budgeted run steps, state in Postgres and Blob storage, protected endpoints, the MCP token from an encrypted environment variable.

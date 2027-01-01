@@ -37,9 +37,10 @@ from pulse.config import (
     FilteringSettings,
     IngestionSettings,
 )
-from pulse.language import detect_language, is_themable
+from pulse.language import clean_text, detect_language, is_themable
 from pulse.logs import get_logger
 from pulse.models import Review
+from pulse.privacy import dispose_raw_files, scrub_fields
 from pulse.weeks import IST, Week
 
 log = get_logger(__name__)
@@ -89,7 +90,8 @@ class IngestionReport:
     @property
     def invalid_rows(self) -> int:
         """Rows that couldn't be used (not duplicates or rows outside the window)."""
-        return sum(n for r, n in self.skipped.items() if r not in ("duplicate", "out_of_window"))
+        kept_out = ("duplicate", "out_of_window", "other_language")
+        return sum(n for r, n in self.skipped.items() if r not in kept_out)
 
     @property
     def invalid_share(self) -> float:
@@ -206,11 +208,13 @@ class CsvSource:
             try:
                 sample = handle.read(8192)
                 handle.seek(0)
+                # Only the delimiter is sniffed. The sniffer's other guesses are unreliable
+                # (it can decide that "" isn't an escaped quote), so quoting stays standard.
                 try:
-                    dialect: Any = csv.Sniffer().sniff(sample, delimiters=",;\t")
+                    delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t").delimiter
                 except csv.Error:
-                    dialect = csv.excel
-                reader = csv.reader(handle, dialect)
+                    delimiter = ","
+                reader = csv.reader(handle, dialect=csv.excel, delimiter=delimiter)
                 header = next(reader, None)
                 if header is None:
                     return
@@ -381,7 +385,7 @@ def hash_review_id(source_id: str | None, review_date: datetime, text: str) -> s
 def _clean(value: Any) -> str | None:
     if value is None:
         return None
-    text = str(value).replace("\r\n", "\n").strip()
+    text = clean_text(str(value))
     return text or None
 
 
@@ -414,6 +418,8 @@ def normalize_row(
         raise SkipRow("invalid_date")  # EC-IN-09
     if since is not None and review_date < since:
         raise SkipRow("out_of_window", review_date)  # dropped early (EC-IN-13)
+    # PII is removed before anything else sees the text (EC-PII-06).
+    title, text, redactions = scrub_fields(title, text)
     updated_raw = _first(row, mapping.get("last_updated", []))
     last_updated = review_date
     if updated_raw is not None:
@@ -423,6 +429,8 @@ def normalize_row(
             last_updated = review_date  # the review itself is fine; ignore a bad edit date
     source_id = _clean(_first(row, mapping.get("review_id", [])))
     language = detect_language(f"{title or ''} {text}")
+    if language not in filtering.languages:
+        raise SkipRow("other_language")  # only the configured languages are kept
     return Review(
         review_id=hash_review_id(source_id, review_date, text),
         rating=rating,
@@ -432,7 +440,8 @@ def normalize_row(
         last_updated=last_updated,
         app_version=_clean(_first(row, mapping.get("app_version", []))),
         language=language,
-        themable=is_themable(text, language, filtering.min_words, filtering.themable_languages),
+        themable=is_themable(text, language, filtering.min_words, filtering.languages),
+        redaction_count=redactions,
     )
 
 
@@ -534,3 +543,23 @@ def ingest(
         },
     )
     return IngestionResult(reviews=reviews, report=report)
+
+
+def ingest_and_dispose(
+    raw_dir: Path,
+    ingestion: IngestionSettings,
+    filtering: FilteringSettings,
+    **kwargs: Any,
+) -> IngestionResult:
+    """``ingest``, then delete or archive the files that were read (EC-PII-12).
+
+    If ingestion fails, the files are left in place so the run can be retried.
+    """
+    result = ingest(raw_dir, ingestion, filtering, **kwargs)
+    dispose_raw_files(
+        raw_dir,
+        result.report.files_read,
+        delete=ingestion.delete_raw_after_ingest,
+        archive_dir=ingestion.archive_dir,
+    )
+    return result

@@ -2,6 +2,8 @@
 
 This document describes how the system in [problem-statement.md](problem-statement.md) is built. The system turns public Google Play reviews of the Groww app (`com.nextbillion.groww`) into a weekly one-page pulse, publishes it to Google Docs and creates a Gmail draft that links to it.
 
+**Deployment:** the front end and the back end both run on **Vercel** (§12). The same Python pipeline also runs on a laptop for development, with a SQLite file in place of Postgres.
+
 Edge case IDs such as `EC-PII-05` refer to [edge-case-scenarios.md](edge-case-scenarios.md). The build order is in [implementation-plan.md](implementation-plan.md).
 
 ## 1. Design principles
@@ -15,6 +17,8 @@ Edge case IDs such as `EC-PII-05` refer to [edge-case-scenarios.md](edge-case-sc
 | **Idempotent weekly runs** | Re-running the same week updates that week's document instead of creating duplicates. |
 | **Fail closed** | When a check can't be passed, the run stops before publishing. A missing quote or a short week is shown honestly in the pulse; a broken one is never shipped. |
 | **Reviews are data, never instructions** | Review text can end up only as a count or a verbatim quote. It can't steer the LLM or trigger a tool call. |
+| **English reviews only** | Reviews in any other language, Hinglish included, are dropped at ingestion and never stored or counted (§3.3). |
+| **Serverless-safe** | No step relies on a lasting local file system or on finishing within one function call: state lives in Postgres and Blob storage, and runs advance in resumable steps (§12). |
 
 ## 2. High-level flow
 
@@ -23,7 +27,7 @@ flowchart LR
     A[Public review export<br/>CSV / JSON] --> B[1. Ingest &amp; normalize]
     B --> C[2. PII scrub]
     C --> D[3. Filter &amp; dedupe<br/>last 8–12 weeks]
-    D --> E[(Review store<br/>SQLite / Parquet)]
+    D --> E[(Review store<br/>Postgres on Vercel,<br/>SQLite locally)]
     E --> F[4. Theme discovery<br/>LLM, ≤5 themes]
     F --> G[5. Theme assignment<br/>LLM, batched]
     G --> H[6. Rank &amp; select<br/>top 3 themes]
@@ -40,36 +44,46 @@ What sits inside the project, and what it talks to.
 
 ```mermaid
 flowchart TB
-    subgraph Outside["Outside the project"]
-        PC[Google Play Console<br/>review export, CSV in Cloud Storage]
-        CL[Google Gemini API<br/>Gen AI SDK]
-        GAPI[Google Docs API + Gmail API]
+    USER([Team member])
+
+    subgraph Vercel["Vercel project"]
+        WEB[Front end<br/>dashboard: runs, pulses, uploads]
+        API[Python functions<br/>/api/...]
+        CRON[Vercel Cron<br/>Monday 09:00 IST]
+        subgraph Run["Pipeline, inside a function invocation"]
+            ORCH[Run orchestrator<br/>time-budgeted steps]
+            ING[Ingestion + PII scrub + filter]
+            ANA[Analysis: themes, ranking,<br/>quotes, actions]
+            REN[Renderer + validators]
+            DEL[Delivery: MCP client]
+            TMCP[gmail-docs-mcp<br/>subprocess over stdio]
+        end
+        PG[(Postgres, Neon<br/>reviews, assignments, taxonomy,<br/>runs, locks, pulses)]
+        BLOB[(Blob storage, private<br/>uploaded exports)]
+        ENV[[Encrypted env vars<br/>Gemini key, DB URL,<br/>MCP token, CRON_SECRET]]
+    end
+
+    subgraph Google["Google"]
+        CL[Gemini API]
+        GAPI[Docs API + Gmail API]
         GD[(Google Docs)]
         GM[(Gmail drafts)]
     end
 
-    subgraph Project["Pulse pipeline (this repository)"]
-        CLI[CLI / scheduler entry point]
-        ORCH[Run orchestrator]
-        ING[Ingestion + PII scrub + filter]
-        STORE[(Review store<br/>SQLite)]
-        ANA[Analysis: themes, ranking,<br/>quotes, actions]
-        REN[Renderer + validators]
-        DEL[Delivery: MCP client]
-        TMCP[gmail-docs-mcp server<br/>local subprocess over stdio<br/>reads the Google token file]
-        OUT[(output/: pulses + run records)]
-    end
-
-    USER([Team member]) -->|downloads export| PC
-    PC -->|CSV file into data/raw/| ING
-    CLI --> ORCH
-    ORCH --> ING --> STORE
+    USER -->|signs in, uploads export,<br/>views runs and pulses| WEB
+    WEB -->|upload with a short-lived token| BLOB
+    WEB --> API
+    CRON -->|bearer CRON_SECRET| API
+    API --> ORCH
+    ORCH --> ING
+    BLOB --> ING
+    ING --> PG
     ORCH --> ANA
-    STORE <--> ANA
-    ANA <-->|structured JSON calls| CL
-    ORCH --> REN --> OUT
-    ORCH --> DEL
-    DEL -->|starts + MCP tool calls over stdio| TMCP
+    PG <--> ANA
+    ANA <-->|structured JSON| CL
+    ORCH --> REN --> PG
+    ORCH --> DEL -->|stdio| TMCP
+    ENV -.-> Run
     TMCP --> GAPI
     GAPI --> GD
     GAPI --> GM
@@ -78,17 +92,19 @@ flowchart TB
 
 Trust boundaries:
 
-- **Raw reviews** cross into the project only as files. Identity fields are removed at that boundary (§3.1).
+- **Raw reviews** cross into the project only as export files: uploaded through the front end into private Blob storage (or dropped into `data/raw/` locally). Identity fields are removed at that boundary, and the upload is deleted after ingestion (§3.1).
+- **The front end** only shows pulses, counts, flags and run states. Every page and back-end endpoint requires a signed-in team member; the cron endpoint requires Vercel's `CRON_SECRET` (§12.5).
 - **The Gemini API** only ever receives scrubbed review text and the review's hashed `review_id`. Its credential (an API key, or a Google Cloud service account for Vertex AI) is separate from the MCP server's Gmail and Docs token.
-- **Google credentials** belong to the MCP server. It reads its OAuth token from `~/.config/gmail-docs-mcp/token.json` (or `GOOGLE_TOKEN_FILE`), created once by a person with `gmail-docs-mcp auth`. The pipeline starts the server on the same machine but never opens, copies or logs the token; it only checks that the file exists (§7).
+- **Google credentials** belong to the MCP server. It reads its OAuth token from the file named by `GOOGLE_TOKEN_FILE`, created once by a person with `gmail-docs-mcp auth`. On a laptop that file is `~/.config/gmail-docs-mcp/token.json`. On Vercel the token is kept in an encrypted environment variable and written to a private `/tmp` file just for delivery, then deleted (§12.6). The pipeline never parses or logs the token.
 
 ## 3. Components
 
 ### 3.1 Review ingestion
 
-**Input:** a public review export file (CSV or JSON) placed in `data/raw/`. The problem statement allows **public review exports only**, with no scraping behind logins and no automation that breaks the store's Terms of Service. So ingestion reads files; it does not crawl the Play Store.
+**Input:** a public review export file (CSV or JSON): uploaded through the front end into private Blob storage on Vercel, or placed in `data/raw/` locally. The problem statement allows **public review exports only**, with no scraping behind logins and no automation that breaks the store's Terms of Service. So ingestion reads files; it does not crawl the Play Store.
 
-- The Groww team's own export is the preferred source: Google Play Console publishes review reports to a Cloud Storage bucket as CSV files.
+- **Current source:** a published public snapshot of Groww reviews (10,269 reviews, 28 Sep to 20 Dec 2026, see `docs/decisions.md`). It never gets new reviews, so runs against it are flagged as stale exports. It is used to build and test the pipeline.
+- **For live weekly runs** a source with new reviews every week is still needed. The Groww team's own export is the preferred one: Google Play Console publishes review reports to a Cloud Storage bucket as CSV files.
 - Any other public export with the same fields also works.
 - Ingestion sits behind a small `ReviewSource` interface, so another compliant source can be added later without touching the rest of the pipeline.
 
@@ -97,7 +113,8 @@ Trust boundaries:
 - **File types:** only `.csv` and `.json`. Any other file is rejected with a message, and the rest of the folder is still processed. (EC-IN-03)
 - **Encoding:** detected per file, checking for a byte-order mark first, then UTF-16, then UTF-8. Play Console CSV reports can be UTF-16, and Hindi text and emoji must survive. (EC-IN-04)
 - **Streaming:** files are read in chunks, so a very large export never has to fit in memory. (EC-IN-13)
-- **Malformed rows:** the CSV parser handles quoted newlines and embedded commas. Rows that still fail are skipped and counted; more than 5% invalid rows flags the run. (EC-IN-07)
+- **Malformed rows:** the CSV parser handles quoted newlines, embedded commas and `""` escapes. Only the delimiter is detected automatically; quoting always follows the standard rules, because automatic detection can misread `""` escapes. Rows that still fail are skipped and counted; more than 5% invalid rows flags the run. (EC-IN-07)
+- **Cleaning:** text is normalized to Unicode NFC, control and zero-width characters are removed, and runs of spaces and blank lines are collapsed. Words are never changed, so quotes stay verbatim.
 
 **Column mapping:** source columns are mapped to normalized fields through aliases in `config/settings.yaml` (for example "Star Rating", "rating" and "score" all map to `rating`). If a required field (rating, text, date) can't be found, ingestion fails and lists the columns it did find. (EC-IN-05)
 
@@ -112,7 +129,7 @@ Trust boundaries:
 | `review_date` | datetime, IST | Parsed from all supported formats, including epoch milliseconds, and converted to IST. Future dates, and dates before 2016, are skipped. (EC-IN-08, EC-IN-09) |
 | `last_updated` | datetime, IST | Used to keep only the newest version of an edited review. |
 | `app_version` | string, optional | Useful for tying issues to a release. |
-| `language` | string | Detected at ingestion. |
+| `language` | string | Detected at ingestion. Always `en` in the store: other languages are dropped (§3.3). |
 | `themable` | bool | False for empty, emoji-only or very short reviews (§3.3). |
 | `redaction_count` | int | How many items the PII scrubber removed (§3.2). The values themselves are never stored. |
 
@@ -140,9 +157,9 @@ Runs on **both** `title` and `text` before anything is stored (EC-PII-06). The p
 | 2 | UPI IDs and IFSC codes, before emails because both contain `@` | `name@okbank` | EC-PII-04 |
 | 3 | Email addresses | `someone@gmail.com` | EC-PII-01 |
 | 4 | Phone numbers, Indian and international formats, with spaces or dashes | `+91 98…` | EC-PII-02 |
-| 5 | PAN, Aadhaar-like numbers, and any run of 9 or more digits (spaced or not), which also covers account, client and ticket numbers | `ABCDE1234F` | EC-PII-03, EC-DATA-10 |
+| 5 | PAN, Aadhaar-like numbers, any run of 9 or more digits (spaced or not) and any unbroken run of 8 digits, which also covers account, client and ticket numbers; postal addresses ending in a state or city and a PIN code | `ABCDE1234F` | EC-PII-03, EC-DATA-10 |
 | 6 | Spelled-out numbers and "at / dot" email forms | "nine eight seven…" | EC-PII-07 |
-| 7 | Personal names: after greetings and sign-offs ("I am…", "regards,…"), after role words ("agent…", "from support…"), plus a person-name model set for high recall | "Rahul from support" | EC-PII-05 |
+| 7 | Personal names: after self-introductions and sign-offs ("I am…", "regards,…"), after role words ("agent…"), before "from support", and a list of common Indian first names and surnames (`pulse/data/names.txt`), matched in capitals and, for first names that aren't everyday words, in lowercase | "Rahul from support" | EC-PII-05 |
 
 Each match is replaced with `[redacted]`.
 
@@ -153,6 +170,8 @@ Each match is replaced with `[redacted]`.
 - **Logs:** no log line, error message or run record ever contains review text. Errors refer to a `review_id` or a row number only. A shared test fails any test whose log output contains PII patterns. (EC-PII-11)
 
 Whatever the scrubber misses is caught later by the quote rescan (§3.7) and the final scan of the rendered pulse (§3.9).
+
+**Names without a model:** a statistical name model was left out for now, to keep the Vercel function small and fast. The name list plus context patterns caught every name in a manual review of 200 scrubbed reviews from the snapshot, after fixes. A model can be added later if the quote checks keep finding names.
 
 ### 3.3 Filtering, deduplication and weeks
 
@@ -167,20 +186,21 @@ Whatever the scrubber misses is caught later by the quote rescan (§3.7) and the
 
 **What can be themed:**
 
-| Review | `themable` | Used for |
+**Only English reviews are used.** Reviews in any other language are dropped at ingestion and never stored (EC-DATA-06). This covers Indian scripts such as Devanagari and Bengali, Hindi and Bengali written in Latin script (Hinglish), and text with no language, such as emoji only or keyboard mashing. Language is detected from the script, plus lists of common romanized Hindi and Bengali words. The kept languages are configurable (`filtering.languages`, default `[en]`). On the snapshot, 9,497 of 10,269 reviews are kept and 772 are dropped.
+
+| English review | `themable` | Used for |
 | --- | --- | --- |
-| English or Hinglish (Hindi in Latin script), 3+ words | true | Theming, quotes, statistics |
-| Other languages, including Hindi in Devanagari (configurable) | false | Statistics only (EC-DATA-06) |
-| Empty, emoji-only, or under 3 words ("good", "worst") | false | Rating statistics only (EC-DATA-07) |
+| 3+ words | true | Theming, quotes, statistics |
+| Under 3 words ("good", "worst app") | false | Rating statistics only (EC-DATA-07) |
 
 **Long reviews:** the full text is stored, but only the first 2,000 characters are sent for theme assignment, to keep batches a predictable size. The full text is still used for quote matching. (EC-DATA-08)
 
 **No data in the pulse week:** the run stops with `SKIPPED_NO_DATA` and publishes nothing. Optionally it can create a one-line "no reviews this week" draft (off by default). (EC-DATA-01)
 
-The result is stored in a local **review store** (SQLite under `data/processed/`), keyed by `review_id`, so weekly runs can reuse earlier work.
+The result is stored in the **review store**, keyed by `review_id`, so weekly runs can reuse earlier work. It is written with SQLAlchemy Core, so the same code uses **Postgres on Vercel** (from `DATABASE_URL`) and a **SQLite file locally** (`data/processed/reviews.sqlite`). Dates are stored as epoch milliseconds, which compare the same way on both.
 
 - **Retention:** reviews older than 16 weeks are deleted at the end of each run.
-- **Health check:** the database's integrity is checked when it is opened. If it is damaged, it is backed up and rebuilt from the raw files if they still exist; otherwise the run fails with instructions. (EC-OPS-09)
+- **Health check:** a local SQLite file's integrity is checked when it is opened. If it is damaged, it is moved aside as a backup and the run fails with instructions to rebuild it from the exports. Postgres is managed by the provider. (EC-OPS-09)
 
 ### 3.4 Theme discovery (LLM)
 
@@ -739,19 +759,19 @@ flowchart TD
 
 ### 4.10 Where data lives
 
-| Data | Where | Contains PII? | Kept for |
-| --- | --- | --- | --- |
-| Raw export files | `data/raw/` (git-ignored) | Possibly (author names) | Deleted after ingestion by default |
-| Review store | `data/processed/reviews.sqlite` (git-ignored) | No (scrubbed) | Rolling 16 weeks |
-| Theme assignments | Review store | No | Same as reviews |
-| Taxonomy | `config/themes.json` (committed) | No | All versions |
-| Pulse + intermediate JSON | `output/` (git-ignored) | No | 1 year |
-| Run records | `output/runs/` (git-ignored) | No | 1 year |
-| Logs | CI logs / `output/logs/` (git-ignored) | No: never contain review text | 90 days |
-| Week locks | `output/locks/` (git-ignored) | No | Removed at the end of each run |
-| Published pulse | The running Google Doc (one section per week) | No | Managed in Drive |
-| Google OAuth token | `~/.config/gmail-docs-mcp/token.json`, owned by the MCP server, outside the repository | n/a (a credential) | Until revoked; never read by the pipeline |
-| Email draft | Gmail | No | Until sent or deleted |
+| Data | On Vercel | Locally | Contains PII? | Kept for |
+| --- | --- | --- | --- | --- |
+| Uploaded export files | Private Blob storage | `data/raw/` (git-ignored) | Possibly (author names) | Deleted after ingestion by default |
+| Review store | Postgres (Neon), `reviews` table | `data/processed/reviews.sqlite` | No (scrubbed, English only) | Rolling 16 weeks |
+| Theme assignments | Postgres, `assignments` | Same SQLite file | No | Same as reviews |
+| Taxonomy | Postgres, seeded from `config/themes.json` (committed) | `config/themes.json` | No | All versions |
+| Pulse + intermediate JSON | Postgres | `output/` (git-ignored) | No | 1 year |
+| Run records | Postgres, `runs` | `output/runs/` and the SQLite file | No | 1 year |
+| Week locks | Postgres row with a lease | `output/locks/` | No | Released at the end of each run |
+| Logs | Vercel runtime logs | `output/logs/` | No: never contain review text | Vercel's log retention |
+| Published pulse | The running Google Doc (one section per week) | same | No | Managed in Drive |
+| Google OAuth token | Encrypted env var, written to `/tmp` only during delivery | `~/.config/gmail-docs-mcp/token.json` | n/a (a credential) | Until revoked |
+| Email draft | Gmail | same | No | Until sent or deleted |
 
 ## 5. LLM usage
 
@@ -871,7 +891,7 @@ On the machine that will run the pipeline (a laptop, or the CI runner for schedu
 4. **Create the running pulse document** in Google Docs with the same Google account, share it with the stakeholders, and copy its URL into `config/mcp.yaml`.
 5. **Check:** `python -m pulse check-mcp` (Phase 9 of the plan) starts the server, lists its tools and validates the config, without writing anything.
 
-For scheduled runs in CI, the token can't be created with a browser there. It is created once on a laptop and stored as a CI secret, which the workflow writes to the token path before the run (§7).
+On **Vercel**, the server is installed as a dependency of the Python functions and started inside the invocation that delivers. The token can't be created there with a browser: it is created once on a laptop and stored in an encrypted Vercel environment variable (§12.6).
 
 ### 6.3 Configuration
 
@@ -913,7 +933,9 @@ Because the server starts over stdio on the same machine, the network and client
 
 ## 7. Scheduling and operations
 
-**Trigger:** weekly, on Monday at 09:00 IST (03:30 UTC), via GitHub Actions cron or a system cron job. The target week is always the last complete Monday–Sunday week in IST, whatever timezone the scheduler uses. (EC-OPS-05)
+**Trigger:** weekly, on Monday at 09:00 IST (03:30 UTC), by **Vercel Cron** calling the run endpoint (§12.4). On the Hobby plan a cron job can fire up to 59 minutes late. The target week is always the last complete Monday–Sunday week in IST, whatever timezone the scheduler uses. (EC-OPS-05)
+
+The commands below are the local CLI. On Vercel the same actions are back-end endpoints, used from the front end (§12.5).
 
 **Commands:**
 
@@ -933,19 +955,19 @@ Because the server starts over stdio on the same machine, the network and client
 2. Required secrets are present; errors name the variable, never its value. (EC-OPS-07)
 3. The Gemini credential works, and the configured models exist. (EC-LLM-09)
 4. The MCP pre-flight passes: the Google token file exists, the server starts, and its tools match the allowlist (skipped with `--dry-run`). (EC-MCP-02, EC-MCP-03, EC-MCP-04)
-5. `output/` is writable, so nothing can be published without its run record. (EC-OPS-08)
+5. The run record can be written (Postgres on Vercel, `output/` locally), so nothing can be published without it. (EC-OPS-08, EC-VER-06)
 
-**Week lock:** each run takes `output/locks/<week>.lock`, holding the process ID and start time. A second run for the same week stops as `LOCKED_OUT`. (EC-OPS-01)
+**Week lock:** each run takes a lock on its week: a row in Postgres with a lease that expires (on Vercel), or `output/locks/<week>.lock` with the process ID (locally). A second run for the same week stops as `LOCKED_OUT`. (EC-OPS-01, EC-VER-03)
 
-**Run record:** each run writes `output/runs/<run-id>.json` with the week, states and timestamps, the ingestion report, taxonomy and prompt versions, token usage against the budget, flags (§3.11), check results, the Doc URL and the draft ID.
+**Run record:** each run writes a record (the `runs` table on Vercel, `output/runs/<run-id>.json` locally) with the week, states and timestamps, the ingestion report, taxonomy and prompt versions, token usage against the budget, flags (§3.11), check results, the Doc URL and the draft ID.
 
 **Gap detection:** each run checks whether the previous week has a run record, and raises a `missed_week` flag if not. Missed weeks are filled in by hand with `backfill`. (EC-OPS-04)
 
-**Failure alerts:** a failed run exits non-zero, so the GitHub Actions job fails and notifies the team. Optionally, the pipeline also creates a "Pulse run failed: <reason>" draft to the same recipient. (EC-OPS-11)
+**Failure alerts:** a failed run is shown on the front end's runs page, and the endpoint returns an error status that Vercel's logs and alerts pick up. Optionally, the pipeline also creates a "Pulse run failed: <reason>" draft to the same recipient. (EC-OPS-11)
 
 **Observability:** structured JSON logs per step, tagged with the run ID, with no review text; token usage per step from each API response.
 
-**Secrets and security:** secrets come only from environment variables (the CI secret store on GitHub Actions). For scheduled runs, the CI job installs `gmail-docs-mcp` and writes the Google OAuth token (stored as a CI secret) to the token path with owner-only permissions before the run, and deletes it afterwards. The Google OAuth client file is handled the same way. `.env`, `data/` and `output/` are git-ignored, and a secret-scanning step runs in CI. (EC-SEC-04)
+**Secrets and security:** secrets come only from environment variables: encrypted Vercel environment variables in production, a local `.env` in development. The Google OAuth token and client file are handled as in §12.6. `.env`, `data/` and `output/` are git-ignored, and a secret-scanning step runs in CI. (EC-SEC-04)
 
 **Runbook:** `docs/runbook.md` explains how to run, resume, backfill, force-unlock, pin the taxonomy, rotate secrets, re-authorize the MCP server with `gmail-docs-mcp auth` and update the CI secret (EC-MCP-02), check the pulse document after a `DOC_UNCERTAIN` run, and what each final state means.
 
@@ -957,6 +979,14 @@ Because the server starts over stdio on the same machine, the network and client
 ├── architecture.md
 ├── edge-case-scenarios.md
 ├── implementation-plan.md
+├── vercel.json            # functions, cron schedule, max duration
+├── requirements.txt       # Python dependencies for the Vercel functions
+├── api/                   # Vercel Python functions (thin wrappers around pulse/)
+│   ├── cron/weekly.py     # cron entry point (checks CRON_SECRET)
+│   ├── runs.py            # start, advance, resume, list runs
+│   ├── uploads.py         # short-lived Blob upload tokens, ingest an upload
+│   └── pulses.py          # list and read rendered pulses
+├── web/                   # front end (framework to be decided, §11)
 ├── config/
 │   ├── settings.yaml      # window, ranking weights, thresholds, recipient,
 │   │                      # languages, column aliases, Gemini models,
@@ -965,7 +995,7 @@ Because the server starts over stdio on the same machine, the network and client
 │   └── mcp.yaml           # gmail-docs-mcp command, env, doc ID, tool allowlist
 ├── data/                  # git-ignored
 │   ├── raw/               # public review exports, deleted after ingestion
-│   └── processed/         # review store (SQLite)
+│   └── processed/         # local review store (SQLite); Postgres on Vercel
 ├── output/                # git-ignored: pulses, runs/, locks/, logs/
 ├── docs/
 │   ├── decisions.md       # answers to the open decisions (§11)
@@ -978,7 +1008,9 @@ Because the server starts over stdio on the same machine, the network and client
 │   ├── models.py          # normalized record, PulseData, run record
 │   ├── ingest.py          # ReviewSource adapters, encoding, column mapping
 │   ├── privacy.py         # PII scrubber
-│   ├── store.py           # SQLite review store, filtering, dedupe
+│   ├── language.py        # language detection, text cleaning
+│   ├── store.py           # review store (SQLAlchemy: SQLite / Postgres), window, dedupe
+│   ├── data/names.txt     # name list for the PII scrubber
 │   ├── llm.py             # Gemini client (google-genai), schemas, retries, budget
 │   ├── prompts/           # versioned prompts
 │   ├── themes.py          # discovery + assignment (LLM)
@@ -1023,10 +1055,105 @@ Because the server starts over stdio on the same machine, the network and client
 
 ## 11. Open decisions
 
-1. **Review source:** which public export will be used (Play Console CSV from Cloud Storage, or another export)?
+1. ~~Review source~~ **Answered for now:** a published public snapshot (`make sample-data`). **Still needed:** a source with new reviews every week, before live runs.
 2. ~~Team MCP server details~~ **Answered:** `gmail-docs-mcp`, local over stdio, tools confirmed (§6).
-3. **Language:** Python is assumed here; confirm or pick another.
+3. ~~Language~~ **Answered:** Python 3.11 or newer for the pipeline. Only English reviews are used (§3.3).
 4. **Recipient:** which email address or alias receives the draft?
 5. ~~Docs layout~~ **Answered by the server's tools:** one running document, a section appended per week (§3.10). Still needed: the document's URL.
-6. **Gemini backend:** Vertex AI or the Gemini Developer API (paid project), and the Pro and Flash model IDs (§5).
-7. **Where scheduled runs happen:** on a team member's machine (simplest, the token is already there) or in CI (needs the token stored as a CI secret, §7)?
+6. ~~Gemini model~~ **Answered:** Gemini 2.5 Flash for every step. **Still needed:** a paid Gemini API key or Vertex AI (§5).
+7. ~~Where scheduled runs happen~~ **Answered:** Vercel, with Vercel Cron (§12).
+8. **Front end:** what it must do beyond the proposal in §12.2, and which framework (Next.js is the usual choice on Vercel).
+9. **Vercel plan:** Hobby (300 s per invocation, cron once a day with up to 59 minutes' delay) or Pro (up to 800 s, precise cron). The design works on both; Pro makes runs faster and timing exact.
+10. **Sign-in for the front end:** Vercel's deployment protection for the team, or sign-in with Google accounts from an allowlist.
+11. **Database:** Neon Postgres through the Vercel Marketplace (assumed), or another Postgres.
+12. **`gmail-docs-mcp` on Vercel:** the server repository must be installable by Vercel's build (public, or reachable with a deploy token). The alternative is running it over HTTP as its own service (§12.6).
+
+## 12. Deployment on Vercel
+
+Both the front end and the back end are deployed to one Vercel project. The back end is a set of **Python functions** that call the same `pulse/` package the CLI uses.
+
+### 12.1 What runs where
+
+| Part | Vercel feature | Notes |
+| --- | --- | --- |
+| Front end | Static and server-rendered pages | Dashboard for runs, pulses, flags and uploads (§12.2). |
+| Back end | Python functions under `api/` | Thin HTTP wrappers around `pulse/`. Python 3.12 or newer on Vercel. |
+| Weekly trigger | Vercel Cron (`vercel.json`) | `30 3 * * 1` (Monday 03:30 UTC = 09:00 IST). |
+| Review store, runs, locks, taxonomy, pulses | Postgres (Neon, through the Vercel Marketplace) | `DATABASE_URL`, pooled connection. |
+| Uploaded exports | Vercel Blob, private | Deleted after ingestion. |
+| Secrets | Encrypted environment variables | `GEMINI_API_KEY`, `DATABASE_URL`, `BLOB_READ_WRITE_TOKEN`, `CRON_SECRET`, `GMAIL_DOCS_MCP_TOKEN_JSON`, `GMAIL_DOCS_MCP_CLIENT_JSON`. |
+
+### 12.2 Front end (proposal, to be confirmed)
+
+| Page | What it shows or does |
+| --- | --- |
+| Runs | Each run's week, state, flags and timings. Buttons: dry run, run, resume, and, for `DOC_UNCERTAIN`, "section is in the doc" / "section is missing". |
+| Pulse | The rendered pulse for a week, exactly as delivered, with its checks and flags. |
+| Upload | Upload an export file. The browser sends it **straight to private Blob storage** with a short-lived token, so large files never pass through a function (EC-VER-09). The back end then ingests it and deletes it. |
+| Settings (read-only) | The active config, taxonomy version and whether each secret is set (never its value). |
+
+The front end never shows stored review text outside the quotes of published pulses, and offers no export of review data (EC-VER-05).
+
+### 12.3 Runs as resumable steps
+
+A function invocation may last at most 300 s on Hobby or 800 s on Pro. The first run classifies the whole 12-week window and can take longer than that, so a run is never tied to one invocation (EC-VER-01, EC-VER-02):
+
+1. Each invocation loads the run from Postgres and runs steps of the state machine (§4.8) until about 80% of its time limit has passed.
+2. It stops only at a safe point: the end of a state, or the end of an assignment batch, whose results are already saved.
+3. If the run isn't finished, it saves its state and calls the advance endpoint again, authenticated with an internal secret, then returns.
+4. Delivery (the append and the draft) always happens in one invocation, with the timeouts of §3.10.
+
+```mermaid
+sequenceDiagram
+    participant C as Vercel Cron
+    participant F as /api/runs (function)
+    participant DB as Postgres
+    participant G as Gemini API
+    participant M as gmail-docs-mcp (subprocess)
+    C->>F: Monday 03:30 UTC, bearer CRON_SECRET
+    F->>DB: take the week lock (lease), create the run
+    F->>F: ingest uploads, scrub, store
+    F->>G: theme assignment batches
+    F->>DB: save each finished batch
+    Note over F: about 80% of the time limit used
+    F->>DB: save the state (ANALYSING, batch 14 of 30)
+    F->>F: call /api/runs/advance for this run
+    F->>DB: load the state, continue
+    F->>G: remaining batches, quotes, actions
+    F->>DB: save the rendered pulse (RENDERED)
+    F->>M: start, list_tools, append, create draft
+    F->>DB: DELIVERED, release the lock
+```
+
+### 12.4 Cron
+
+- The schedule is in `vercel.json`. Vercel calls the endpoint with `Authorization: Bearer <CRON_SECRET>`; any other caller gets 401 (EC-VER-04).
+- On Hobby, a cron job runs at most once a day and may fire up to 59 minutes late. The target week is computed from the IST clock, so a late start still targets the right week. The week lock and the "already delivered" check make a duplicate firing harmless (EC-VER-03).
+
+### 12.5 Back-end endpoints
+
+| Endpoint | Used by | Does |
+| --- | --- | --- |
+| `GET /api/cron/weekly` | Vercel Cron | Starts this week's run (needs `CRON_SECRET`). |
+| `POST /api/runs` | Front end | Start a run or a dry run for a week. |
+| `POST /api/runs/{id}/advance` | The back end itself | Continue a run (internal secret). |
+| `POST /api/runs/{id}/resume` | Front end | Resume a failed run; settle a `DOC_UNCERTAIN` run. |
+| `GET /api/runs`, `GET /api/pulses/{week}` | Front end | Read run records and pulses. |
+| `POST /api/uploads/token`, `POST /api/uploads/{id}/ingest` | Front end | Blob upload token; ingest an uploaded export. |
+
+Every endpoint except the cron and advance endpoints requires a signed-in team member (§11 item 10).
+
+### 12.6 The MCP server on Vercel
+
+The design keeps `gmail-docs-mcp` as a **stdio subprocess**, now started inside the function invocation that delivers:
+
+- The server is listed as a dependency in `requirements.txt`, so Vercel's build installs it with the functions.
+- Before delivery, the pipeline writes `GMAIL_DOCS_MCP_TOKEN_JSON` and `GMAIL_DOCS_MCP_CLIENT_JSON` to files in a private `/tmp` folder (owner-only), points `GOOGLE_TOKEN_FILE` and `GOOGLE_CLIENT_SECRETS_FILE` at them, starts the server, and deletes the files afterwards, even on failure (EC-VER-08).
+- The server refreshes the access token in memory; the refresh token in the environment variable stays valid until someone revokes it. After a revocation, `gmail-docs-mcp auth` is run again on a laptop and the variable is updated (EC-MCP-02).
+- **Alternative:** run `gmail-docs-mcp` over HTTP as its own service (FastMCP supports it). That removes the subprocess but brings back the remote-server checks of EC-SEC-05 and EC-MCP-15. Not chosen for now.
+
+### 12.7 What changes in the pipeline
+
+- **No local files:** nothing under `output/`, `data/` or `config/` is written on Vercel. The store, run records, locks, taxonomy and pulses are in Postgres; uploads are in Blob storage; only `/tmp` is used, for the MCP token (EC-VER-06).
+- **Connections:** one pooled database connection per invocation, with one retry after a short wait, because Neon can scale to zero (EC-VER-07).
+- **Same code locally:** `python -m pulse run` uses SQLite and `data/raw/` on a laptop. Only the storage backends and the entry points differ.

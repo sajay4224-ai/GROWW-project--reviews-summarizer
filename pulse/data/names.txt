@@ -1,0 +1,50 @@
+# Common Indian first names and surnames, used by pulse/privacy.py to find names
+# in reviews (EC-PII-05). A listed word is redacted wherever it is written with a
+# capital letter, and after role words ("agent", "from support") in any case.
+#
+# Leave out names that are also everyday English or Hindi words (Deep, Joy, Hope,
+# Rose, Sunny, Prem, Asha, Bharat, More, Raja), or ordinary reviews would lose words.
+# Add a name here when the manual privacy review finds one that slipped through.
+#
+# First names are also matched in lowercase ("kunal help kare"), except those in
+# [lowercase exceptions], which are everyday words as well.
+
+[first names]
+aarav aarti aakash abhay abhijit abhinav abhishek aditi aditya ajay ajit akash akhil akshay
+alok aman amit amita amol amrita anand anjali ankit ankita ankur anil anita anjana anup anupam
+anurag anusha anuj aparna archana arjun arpit arun aruna arvind ashish ashok ashwin avinash
+ayesha ayush bhavesh bhavna chetan chirag deepa deepak deepika dev devendra dhruv dinesh
+divya gaurav gautam geeta girish gopal gaurang hari harish harsh harshit hemant himanshu
+ishaan ishita jagdish jatin jaya jayesh jyoti kajal kamal kapil karan kartik kavita kavya
+keshav kiran kishore komal krishna kunal lakshmi laxmi lalit lokesh madhav madhuri mahesh
+manish manisha manoj mayank meena meera megha mohit mohan monika mukesh nakul namrata naresh
+naveen navneet neelam neeraj neha nikhil nikita nilesh nisha nitin nitesh pankaj parth
+pawan payal pooja prakash pranav prashant pratik praveen preeti priya priyanka puneet
+rachna radha rahul rajat rajendra rajesh rajiv rakesh ramesh ranjit rashmi ravi reena rekha
+rishabh ritesh ritu rohan rohit ruchi sachin sagar sahil sai sakshi sameer sandeep sangeeta
+sanjay sanjeev santosh sarita satish saurabh seema shalini shankar sharad shikha shilpa
+shivam shreya shruti shubham siddharth simran smita sneha sonal sonia subhash sudhir sumit
+sunil sunita suraj suresh sushil swati tanvi tarun tushar uday umesh usha vaibhav varun
+vikas vikram vinay vinod vipin vishal vivek yash yogesh zoya
+abdul ahmed aisha amir arif asif faisal farhan fatima imran irfan javed kabir mohammad
+mohammed nadeem naveed nazia rehan rizwan sadiq salman sana shahid shoaib tariq wasim zaid
+zainab tanvir
+aman amandeep amrinder gurdeep gurpreet harpreet jaspreet manpreet navjot sukhwinder
+subhashish snehasish debashish sourav sayan arnab ankan tanmoy suman souvik rupam
+joseph thomas mathew george john anthony francis
+
+[surnames]
+agarwal aggarwal ahuja ansari arora awasthi bajpai banerjee bansal bhalla bhardwaj bhatia
+bhatt bhosale bisht bose chatterjee chaudhary chauhan chavan chawla chopra choudhary desai
+dhawan dhillon dsouza dubey dutta dwivedi fernandes gaikwad garg ghosh gill gowda goyal
+grewal gupta hegde hussain iyengar iyer jadhav jain jha joshi kamath kapoor kaur khan khanna
+kohli krishnan kulkarni kurian mahajan malhotra mehta menon mishra mittal mukherjee murthy
+naidu naik nair negi pandey parmar patel patil pawar pereira pillai prasad qureshi raman rana
+rao rathod rawat reddy rizvi sandhu sawant saxena sen sethi shah sharma sheikh shetty shinde
+shukla siddiqui sidhu singh sinha solanki srivastava subramanian syed thakur tiwari tripathi
+varghese venkatesh verma yadav das dey roy bose sarkar mondal mandal chakraborty biswas bhattacharya
+saha pal datta majumdar goswami haldar nath barua borah kalita
+
+[lowercase exceptions]
+aman harsh sagar kiran dev hari kamal rekha sai lalit raman radha jaya usha payal komal
+anand gautam krishna sana arif kabir mohan ravi deepa divya hemant shankar uday yash karan

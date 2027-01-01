@@ -22,7 +22,8 @@ ingestion:
 
 filtering:
   min_words: 3                           # shorter reviews count for statistics only (EC-DATA-07)
-  themable_languages: [en, hinglish]     # others count for statistics only (EC-DATA-06)
+  languages: [en]                        # only English reviews are kept; all others are dropped
+                                         # at ingestion and never stored (EC-DATA-06)
   max_chars_for_assignment: 2000         # EC-DATA-08
   retention_weeks: 16
   min_reviews_for_pulse: 20              # below this, rank over 4 weeks (EC-DATA-02)

@@ -29,7 +29,8 @@ from pydantic import (
     model_validator,
 )
 
-CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONFIG_DIR = REPO_ROOT / "config"
 
 # The only normalized fields a review may have; see architecture §3.1.
 REQUIRED_REVIEW_FIELDS = ("rating", "text", "review_date")
@@ -100,12 +101,18 @@ class IngestionSettings(_Strict):
     def _check_archive(self) -> IngestionSettings:
         if not self.delete_raw_after_ingest and self.archive_dir is None:
             raise ValueError("archive_dir is required when delete_raw_after_ingest is false")
+        if self.archive_dir is not None:
+            archive = self.archive_dir.expanduser()
+            if not archive.is_absolute():
+                archive = REPO_ROOT / archive
+            if archive.resolve().is_relative_to(REPO_ROOT):
+                raise ValueError("archive_dir must be outside the repository (EC-PII-12)")
         return self
 
 
 class FilteringSettings(_Strict):
     min_words: PositiveInt
-    themable_languages: Annotated[list[str], Field(min_length=1)]
+    languages: Annotated[list[str], Field(min_length=1)]  # reviews in others are dropped
     max_chars_for_assignment: PositiveInt
     retention_weeks: PositiveInt
     min_reviews_for_pulse: PositiveInt
