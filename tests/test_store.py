@@ -220,7 +220,7 @@ def test_ec_ops_09_corrupt_database_detected_and_backed_up(tmp_path: Path) -> No
 def test_database_url_from_environment(tmp_path: Path) -> None:
     assert database_url({}, tmp_path / "r.sqlite") == f"sqlite:///{tmp_path / 'r.sqlite'}"
     assert (
-        database_url({"DATABASE_URL": "postgres://u:p@host/db?sslmode=require"})
-        == "postgresql+psycopg://u:p@host/db?sslmode=require"
+        database_url({"DATABASE_URL": "postgres://db.example.com/pulse?sslmode=require"})
+        == "postgresql+psycopg://db.example.com/pulse?sslmode=require"
     )
     assert database_url({"DATABASE_URL": "postgresql://h/db"}) == "postgresql+psycopg://h/db"

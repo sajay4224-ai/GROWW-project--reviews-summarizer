@@ -32,7 +32,7 @@ make format     # apply formatting and safe fixes
 make sample-data  # download the public review snapshot into data/raw/ (git-ignored)
 ```
 
-Tests run offline and need no credentials. To also run the store tests on Postgres, set `PULSE_TEST_DATABASE_URL` (for example `postgresql://user:pass@localhost/pulse_test`); CI does this.
+Tests run offline and need no credentials. To also run the store tests on Postgres, set `PULSE_TEST_DATABASE_URL` (for example `postgresql://localhost/pulse_test`); CI does this.
 
 ## Layout
 
