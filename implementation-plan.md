@@ -23,7 +23,7 @@ This plan builds the system described in [architecture.md](architecture.md), pha
 
 The effort figures are rough estimates for one developer, to help with planning. They assume the open decisions in Phase 0 are answered quickly.
 
-**Status:** Phases 0–6 are built (Phases 4–6 still need their real-Gemini checks), with tests passing in CI. Phase 13 (the front end) is built against example data and the API endpoints that exist so far; it fills in as Phases 5–10 land. It is numbered last because it was added later.
+**Status:** Phases 0–7 are built (Phases 4–7 still need their real-Gemini checks), with tests passing in CI. Phase 13 (the front end) is built against example data and the API endpoints that exist so far; it fills in as Phases 5–10 land. It is numbered last because it was added later.
 
 **Deployment:** the front end and the back end both run on **Vercel** (architecture §12). The pipeline stays a plain Python package, with the CLI for local use and thin Vercel functions in front of it.
 
@@ -337,6 +337,8 @@ All with a fake client that returns recorded responses:
 
 **Goal:** 3 quotes that are provably verbatim and free of PII, and 3 concrete action ideas tied to the top themes.
 
+**Status: built and tested with a fake Gemini; the reviewer's check is still to do** (needs `GEMINI_API_KEY`): `python -m pulse insights` prints the top 3, the quotes and the actions. Built: `pulse/quotes.py`, `pulse/actions.py`, prompts `quote@1`, `pii_check@1` and `actions@1`. The published quote text always comes from the stored review, never from Gemini's answer. Candidates are English only, since only English reviews are stored (decision 3b). Choices the plan left open: a quote has at least 5 words (unless it is the whole review); a cut with no clause boundary that keeps 5 words is rejected; when the PII check gets no clear answer the quote is not published; every top theme must get at least one action idea. Review flags: regulators (SEBI, RBI, NPCI, AMFI, ombudsman), fraud or scam claims, and named competitors. On the snapshot's last week, the code checks accept the first sentence of 189 of 210 themable reviews (12 too short, 9 too long to cut), and the PII rescan rejects none of the already scrubbed text.
+
 ### Steps: quotes
 
 1. **Candidate selection** (`pulse/quotes.py`): for each top theme, the top 10 reviews from the pulse week, ranked by low rating, detail (length), recency and zero redactions, English or Hinglish only. (EC-PII-09, EC-DATA-06)
@@ -367,7 +369,7 @@ All with a fake client that returns recorded responses:
 
 ### Exit criteria
 
-- [ ] All tests pass.
+- [x] All tests pass.
 - [ ] On the real sample, a reviewer confirms that every quote matches its review exactly and that the actions are specific and useful.
 
 ---

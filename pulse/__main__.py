@@ -9,6 +9,9 @@ Commands so far:
   prints the calls and tokens it would use, without calling Gemini.
 - ``rank --week 2026-W51``: the statistics, spikes and top 3 from the cached
   assignments (run ``themes`` first). Plain code, no Gemini call.
+- ``insights --week 2026-W51``: the top 3, then 3 verified quotes and 3 action
+  ideas from Gemini, for a reviewer to check (plan Phase 7). Prints the quotes,
+  which are what the pulse will publish.
 - ``check-assignments --week 2026-W51``: write 50 random assignments, with
   their review text, to ``output/assignment-check.csv`` (git-ignored) for a
   person to mark right or wrong (plan Phase 5 real-data check).
@@ -26,11 +29,13 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from pulse.actions import ActionError, suggest_actions
 from pulse.config import ConfigError, load_settings, load_taxonomy
 from pulse.credentials import MissingSecretError, load_gemini_credentials
 from pulse.llm import LlmClient, LlmError, OutputCheckError, Step, make_models_api, reviews_block
 from pulse.logs import configure_logging
 from pulse.prompts import load_prompt
+from pulse.quotes import select_quotes
 from pulse.rank import rank
 from pulse.store import ReviewStore, StoreError
 from pulse.themes import UNASSIGNED, ThemingError, estimate, theme_window
@@ -121,6 +126,35 @@ def show_ranking(week_label: str | None) -> int:
     return 0
 
 
+def insights(week_label: str | None) -> int:
+    settings = load_settings()
+    with ReviewStore.open() as store:
+        week = Week.parse(week_label) if week_label else _latest_week(store)
+        taxonomy = store.latest_taxonomy()
+        if taxonomy is None or not taxonomy.themes:
+            raise ThemingError("no taxonomy yet; run `python -m pulse themes` first")
+        window = store.window(week, settings.window.weeks)
+        assignments = store.assignments(taxonomy.version, (r.review_id for r in window.for_theming))
+    ranking = rank(window, assignments, taxonomy, settings)
+    credentials = load_gemini_credentials(settings.llm.backend)
+    llm = LlmClient(settings.llm, make_models_api(credentials, settings.llm.step_timeout_seconds))
+    quotes = select_quotes(llm, window, ranking, assignments, taxonomy, settings)
+    actions = suggest_actions(llm, window, ranking, assignments, taxonomy, settings)
+    names = {t.id: t.name for t in taxonomy.themes}
+    print(f"Week {week.label}: top themes " + ", ".join(names[t] for t in ranking.top))
+    print("\nQuotes (verbatim from the stored reviews):")
+    for q in quotes.quotes:
+        print(f'- [{names[q.theme_id]}, {q.rating}★, {q.source}] "{q.text}"')
+    for reason in quotes.missing:
+        print(f"- missing: {reason}")
+    print("\nAction ideas:")
+    for idea in actions.ideas:
+        print(f"- [{names[idea.theme_id]}, {idea.owner_hint}] {idea.title}\n  ({idea.rationale})")
+    flags = ranking.flags + quotes.flags + actions.flags
+    print("\nFlags: " + (", ".join(flags) if flags else "none"))
+    return 0
+
+
 def check_assignments(week_label: str | None, count: int, out: Path) -> int:
     settings = load_settings()
     with ReviewStore.open() as store:
@@ -160,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     rank_cmd = sub.add_parser("rank", help="statistics and top 3 from the cached assignments")
     rank_cmd.add_argument("--week", help="pulse week (default: newest with data)")
+    insights_cmd = sub.add_parser("insights", help="top 3, quotes and action ideas for a week")
+    insights_cmd.add_argument("--week", help="pulse week (default: newest with data)")
     check_cmd = sub.add_parser("check-assignments", help="write assignments for a person to check")
     check_cmd.add_argument("--week", help="pulse week (default: newest with data)")
     check_cmd.add_argument("--count", type=int, default=50)
@@ -173,9 +209,19 @@ def main(argv: list[str] | None = None) -> int:
             return themes(args.week, args.estimate)
         if args.command == "rank":
             return show_ranking(args.week)
+        if args.command == "insights":
+            return insights(args.week)
         if args.command == "check-assignments":
             return check_assignments(args.week, args.count, args.out)
-    except (ConfigError, MissingSecretError, LlmError, StoreError, ThemingError, WeekError) as exc:
+    except (
+        ActionError,
+        ConfigError,
+        LlmError,
+        MissingSecretError,
+        StoreError,
+        ThemingError,
+        WeekError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 2

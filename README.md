@@ -24,7 +24,9 @@ Summarize English Google Play Store reviews of the Groww app weekly and deliver 
 
 - **Phase 6 (ranking):** statistics per theme, trends against a baseline, the score, the top 3, headline numbers, spike days and emojis, all in plain code (`python -m pulse rank`).
 
-Next: quotes and action ideas (Phase 7), then rendering, delivery and the weekly run.
+- **Phase 7 (quotes and actions):** 3 quotes that code proves are copied exactly from stored reviews and free of personal data (rules plus a Gemini check), with fallbacks, profanity masking and review flags; and 3 checked action ideas, one or more per top theme. `python -m pulse insights` shows them (needs `GEMINI_API_KEY`).
+
+Next: rendering and validation (Phase 8), then delivery and the weekly run.
 
 ## Development
 

@@ -257,7 +257,7 @@ For the **pulse week** and the trailing baseline weeks, compute per theme:
 
 ### 3.7 Quote selection (LLM + verbatim check)
 
-**Candidates:** for each top theme, the top 10 reviews from the pulse week, ranked by low rating, detail, recency and having no redactions. Only English or Hinglish reviews are used, so every reader can understand the quote. Hinglish is quoted as written, with no translation added. (EC-PII-09, EC-DATA-06, EC-Q-10)
+**Candidates:** for each top theme, the top 10 reviews from the pulse week, ranked by no redactions, no profanity, low rating, detail and recency. Only English reviews are stored (§3.3), so every quote is in English. (EC-PII-09, EC-DATA-06, EC-Q-10)
 
 **Choosing:** the LLM picks one `review_id` and a snippet of at most 25 words. The prompt says to copy exactly, including spelling mistakes. (EC-Q-02)
 
