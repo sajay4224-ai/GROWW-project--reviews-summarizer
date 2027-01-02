@@ -36,8 +36,10 @@ themes:
 
 ranking:
   rise_boost: 0.5                # score multiplier bonus for rising themes
+  rise_threshold: 0.2            # at least 20% above the baseline counts as rising (20% below: falling)
   min_volume_for_trend: 5        # EC-RK-06
-  baseline_weeks: 4
+  baseline_weeks: 4              # the trend compares with the average of these weeks
+  low_volume_weeks: 4            # below min_reviews_for_pulse, rank over this many weeks (EC-DATA-02)
   spike_multiplier: 5            # a day over 5× the trailing daily median… (EC-DATA-04)
   spike_min_reviews: 30          # …and at least this many reviews
 

@@ -22,7 +22,9 @@ Summarize English Google Play Store reviews of the Groww app weekly and deliver 
 
 - **Phase 5 (themes):** discovery of at most 5 themes with stable, versioned IDs, and cached assignment of every review in batches, with the checks for invented or missing IDs, safety blocks, and unassigned, dominant or overlapping themes. `python -m pulse themes --estimate` shows the calls and tokens a run would use; `python -m pulse themes` runs it (needs `GEMINI_API_KEY`).
 
-Next: ranking and statistics, quotes and actions (Phases 6–8), then delivery and the weekly run.
+- **Phase 6 (ranking):** statistics per theme, trends against a baseline, the score, the top 3, headline numbers, spike days and emojis, all in plain code (`python -m pulse rank`).
+
+Next: quotes and action ideas (Phase 7), then rendering, delivery and the weekly run.
 
 ## Development
 

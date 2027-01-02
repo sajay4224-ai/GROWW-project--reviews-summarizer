@@ -23,7 +23,7 @@ This plan builds the system described in [architecture.md](architecture.md), pha
 
 The effort figures are rough estimates for one developer, to help with planning. They assume the open decisions in Phase 0 are answered quickly.
 
-**Status:** Phases 0–5 are built (Phases 4 and 5 still need their real-Gemini checks), with tests passing in CI. Phase 13 (the front end) is built against example data and the API endpoints that exist so far; it fills in as Phases 5–10 land. It is numbered last because it was added later.
+**Status:** Phases 0–6 are built (Phases 4–6 still need their real-Gemini checks), with tests passing in CI. Phase 13 (the front end) is built against example data and the API endpoints that exist so far; it fills in as Phases 5–10 land. It is numbered last because it was added later.
 
 **Deployment:** the front end and the back end both run on **Vercel** (architecture §12). The pipeline stays a plain Python package, with the CLI for local use and thin Vercel functions in front of it.
 
@@ -303,6 +303,8 @@ All with a fake client that returns recorded responses:
 
 **Goal:** a deterministic top 3 and headline numbers, correct in every data shape.
 
+**Status: built and tested; the product-team check is still to do**, after `python -m pulse themes` has run with a Gemini key. Built: `pulse/rank.py` and `python -m pulse rank [--week]`. Choices the plan left open, now in `config/settings.yaml`: a theme is rising at 20% or more above its baseline (`rise_threshold`) and falling at 20% or more below; the baseline is the average weekly volume of the `baseline_weeks` weeks with data before the pulse period; the low-volume period is `low_volume_weeks` (4). Theme shares are of the period's themed reviews (unassigned included), rounded to whole percents that total exactly 100%. The ranking also carries the emojis for the period and for each theme (for the front end). On the snapshot, W49–W51 have 724–779 reviews a week at 4.49 stars on average, and no day in 11 weeks is a spike.
+
 ### Steps
 
 1. **Statistics** (`pulse/rank.py`), per theme for the pulse week and the trailing baseline: volume, share, average rating, share of 1–2★ reviews, share of negative sentiment, week-over-week change.
@@ -326,7 +328,7 @@ All with a fake client that returns recorded responses:
 
 ### Exit criteria
 
-- [ ] All tests pass.
+- [x] All tests pass.
 - [ ] On the real sample, the top 3 for the last 3 weeks look reasonable to a reviewer from the product team.
 
 ---

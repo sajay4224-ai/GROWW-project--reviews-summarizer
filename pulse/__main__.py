@@ -7,6 +7,8 @@ Commands so far:
 - ``themes --week 2026-W51``: discover the taxonomy and assign themes to the
   window's reviews, then print the report (no review text). ``--estimate``
   prints the calls and tokens it would use, without calling Gemini.
+- ``rank --week 2026-W51``: the statistics, spikes and top 3 from the cached
+  assignments (run ``themes`` first). Plain code, no Gemini call.
 - ``check-assignments --week 2026-W51``: write 50 random assignments, with
   their review text, to ``output/assignment-check.csv`` (git-ignored) for a
   person to mark right or wrong (plan Phase 5 real-data check).
@@ -29,6 +31,7 @@ from pulse.credentials import MissingSecretError, load_gemini_credentials
 from pulse.llm import LlmClient, LlmError, OutputCheckError, Step, make_models_api, reviews_block
 from pulse.logs import configure_logging
 from pulse.prompts import load_prompt
+from pulse.rank import rank
 from pulse.store import ReviewStore, StoreError
 from pulse.themes import UNASSIGNED, ThemingError, estimate, theme_window
 from pulse.weeks import Week, WeekError
@@ -104,6 +107,20 @@ def themes(week_label: str | None, only_estimate: bool) -> int:
     return 0
 
 
+def show_ranking(week_label: str | None) -> int:
+    settings = load_settings()
+    with ReviewStore.open() as store:
+        week = Week.parse(week_label) if week_label else _latest_week(store)
+        taxonomy = store.latest_taxonomy()
+        if taxonomy is None or not taxonomy.themes:
+            raise ThemingError("no taxonomy yet; run `python -m pulse themes` first")
+        window = store.window(week, settings.window.weeks)
+        assignments = store.assignments(taxonomy.version, (r.review_id for r in window.for_theming))
+        result = rank(window, assignments, taxonomy, settings)
+    print(json.dumps({"taxonomy_version": taxonomy.version, **result.to_dict()}, indent=2))
+    return 0
+
+
 def check_assignments(week_label: str | None, count: int, out: Path) -> int:
     settings = load_settings()
     with ReviewStore.open() as store:
@@ -141,6 +158,8 @@ def main(argv: list[str] | None = None) -> int:
     themes_cmd.add_argument(
         "--estimate", action="store_true", help="only estimate calls and tokens"
     )
+    rank_cmd = sub.add_parser("rank", help="statistics and top 3 from the cached assignments")
+    rank_cmd.add_argument("--week", help="pulse week (default: newest with data)")
     check_cmd = sub.add_parser("check-assignments", help="write assignments for a person to check")
     check_cmd.add_argument("--week", help="pulse week (default: newest with data)")
     check_cmd.add_argument("--count", type=int, default=50)
@@ -152,6 +171,8 @@ def main(argv: list[str] | None = None) -> int:
             return check_llm()
         if args.command == "themes":
             return themes(args.week, args.estimate)
+        if args.command == "rank":
+            return show_ranking(args.week)
         if args.command == "check-assignments":
             return check_assignments(args.week, args.count, args.out)
     except (ConfigError, MissingSecretError, LlmError, StoreError, ThemingError, WeekError) as exc:

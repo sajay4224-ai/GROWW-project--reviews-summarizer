@@ -129,8 +129,10 @@ class ThemeSettings(_Strict):
 
 class RankingSettings(_Strict):
     rise_boost: Annotated[float, Field(ge=0)]
+    rise_threshold: Annotated[float, Field(gt=0, le=10)]  # +20% or more counts as rising
     min_volume_for_trend: PositiveInt
     baseline_weeks: PositiveInt
+    low_volume_weeks: Annotated[int, Field(ge=2, le=8)]  # EC-DATA-02
     spike_multiplier: Annotated[float, Field(gt=1)]
     spike_min_reviews: PositiveInt
 
