@@ -23,7 +23,7 @@ This plan builds the system described in [architecture.md](architecture.md), pha
 
 The effort figures are rough estimates for one developer, to help with planning. They assume the open decisions in Phase 0 are answered quickly.
 
-**Status:** Phases 0–7 are built (Phases 4–7 still need their real-Gemini checks), with tests passing in CI. Phase 13 (the front end) is built against example data and the API endpoints that exist so far; it fills in as Phases 5–10 land. It is numbered last because it was added later.
+**Status:** Phases 0–8 are built (Phases 4–8 still need their real-Gemini checks), with tests passing in CI. Phase 13 (the front end) is built against example data and the API endpoints that exist so far; it fills in as Phases 5–10 land. It is numbered last because it was added later.
 
 **Deployment:** the front end and the back end both run on **Vercel** (architecture §12). The pipeline stays a plain Python package, with the CLI for local use and thin Vercel functions in front of it.
 
@@ -377,6 +377,8 @@ All with a fake client that returns recorded responses:
 ## Phase 8: Rendering and validation
 
 **Goal:** the final one-page pulse, always under 250 words, always well-formed.
+
+**Status: built and tested; milestone M2 is still to do** (needs `GEMINI_API_KEY`): `python -m pulse run --dry-run` runs the whole analysis, prints the pulse and saves `output/pulse-YYYY-Www.md`, `.txt` and `.json`. Built: `pulse/render.py` and prompt `shorten@1`. Changes from the steps below: the template is Python code rather than Jinja, so the Vercel function needs no extra package; only the gentle trimming step (Gemini shortening the rationales) aims for 230 words, and the steps that remove content (rationales, then trends, then quote endings) run only over the 250-word hard limit; a theme's trend is left out when there are no earlier weeks to compare with (the "History" note says why); the JSON matches the front end's `Pulse` type. A worst-case pulse (25-word quotes, 20-word titles, 15-word rationales, three notes) is 284 words before trimming and fits after it.
 
 ### Steps
 

@@ -1,0 +1,18 @@
+Groww Review Pulse — Week of 14 Dec 2026 (2026-W51)
+Reviews this week: 44 (avg ★2.0, +214% vs last week)
+Notes: Spike on 17 Dec 2026 · Quotes lightly masked
+
+Top themes
+1. App speed and crashes — 35 reviews (80%), new this week
+2. Customer support — 5 reviews (11%), falling −64%
+3. KYC and onboarding — 4 reviews (9%), new this week
+
+What users said
+• “The app froze during market hours and I could not sell” — App speed and crashes
+• “Support closed my ticket without an answer” — Customer support
+• “KYC verification is pending for two weeks after uploading documents again” — KYC and onboarding
+
+Next steps
+1. Add a status banner in the app during outages, with the expected recovery time — The spike day was mostly crash reports.
+2. Keep tickets open until the customer confirms the fix — Closed-without-answer is the top support complaint.
+3. Name the failed KYC document and how to upload it again — Repeated uploads come up in most KYC reviews.

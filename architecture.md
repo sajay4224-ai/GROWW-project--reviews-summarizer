@@ -642,7 +642,7 @@ flowchart TD
     PII -->|yes| SAVE[Save pulse .md, plain-text email body<br/>and run JSON]
 ```
 
-Shortening the action rationales (step 1) can use one small LLM call with a word budget. Steps 2 and 3 are plain code. Words are always counted the same way (split on whitespace), and the template aims for 230 words so small differences between tools don't matter.
+Shortening the action rationales (step 1) uses one small LLM call with a word budget and aims for 230 words. Dropping the rationales, then the trend text, then shortening quotes are plain code, and run only while the pulse is over 250 words, so content is removed only when it must be. Words are always counted the same way (split on whitespace), and the template aims for 230 words so small differences between tools don't matter.
 
 ### 4.7 Delivery through MCP
 

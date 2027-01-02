@@ -26,7 +26,9 @@ Summarize English Google Play Store reviews of the Groww app weekly and deliver 
 
 - **Phase 7 (quotes and actions):** 3 quotes that code proves are copied exactly from stored reviews and free of personal data (rules plus a Gemini check), with fallbacks, profanity masking and review flags; and 3 checked action ideas, one or more per top theme. `python -m pulse insights` shows them (needs `GEMINI_API_KEY`).
 
-Next: rendering and validation (Phase 8), then delivery and the weekly run.
+- **Phase 8 (rendering):** the pulse as plain text (for Docs and Gmail), Markdown and JSON, at most 250 words with trimming steps, header notes, a "How users felt" emoji line, and final checks (counts, shares, a PII scan). `python -m pulse run --dry-run` runs everything and saves the pulse to `output/` without delivering it (needs `GEMINI_API_KEY`).
+
+Next: delivery through the MCP server (Phase 9), then the weekly run.
 
 ## Development
 

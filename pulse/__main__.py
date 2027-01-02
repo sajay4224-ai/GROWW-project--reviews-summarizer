@@ -12,6 +12,9 @@ Commands so far:
 - ``insights --week 2026-W51``: the top 3, then 3 verified quotes and 3 action
   ideas from Gemini, for a reviewer to check (plan Phase 7). Prints the quotes,
   which are what the pulse will publish.
+- ``run --dry-run [--week 2026-W51]``: the whole analysis (themes, ranking,
+  quotes, actions) and the rendered pulse, saved to ``output/`` and printed.
+  Nothing is delivered (plan Phase 8, milestone M2).
 - ``check-assignments --week 2026-W51``: write 50 random assignments, with
   their review text, to ``output/assignment-check.csv`` (git-ignored) for a
   person to mark right or wrong (plan Phase 5 real-data check).
@@ -20,7 +23,6 @@ Commands so far:
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import random
 import sys
@@ -37,6 +39,16 @@ from pulse.logs import configure_logging
 from pulse.prompts import load_prompt
 from pulse.quotes import select_quotes
 from pulse.rank import rank
+from pulse.render import (
+    RenderError,
+    build,
+    fit,
+    llm_shortener,
+    pulse_json,
+    save,
+    validate,
+    write_csv,
+)
 from pulse.store import ReviewStore, StoreError
 from pulse.themes import UNASSIGNED, ThemingError, estimate, theme_window
 from pulse.weeks import Week, WeekError
@@ -155,6 +167,56 @@ def insights(week_label: str | None) -> int:
     return 0
 
 
+def run(week_label: str | None, dry_run: bool, out_dir: Path) -> int:
+    if not dry_run:
+        print(
+            "error: delivery to Google Docs and Gmail isn't built yet (plan Phase 9); "
+            "use --dry-run",
+            file=sys.stderr,
+        )
+        return 2
+    settings = load_settings()
+    credentials = load_gemini_credentials(settings.llm.backend)
+    llm = LlmClient(settings.llm, make_models_api(credentials, settings.llm.step_timeout_seconds))
+    with ReviewStore.open() as store:
+        week = Week.parse(week_label) if week_label else _latest_week(store)
+        window = store.window(week, settings.window.weeks)
+        theming = theme_window(store, window, llm, settings, load_taxonomy())
+        taxonomy = store.taxonomy(theming.taxonomy_version)
+        assignments = store.assignments(taxonomy.version, (r.review_id for r in window.for_theming))
+        latest = store.latest_review_date()
+    ranking = rank(window, assignments, taxonomy, settings)
+    quotes = select_quotes(llm, window, ranking, assignments, taxonomy, settings)
+    actions = suggest_actions(llm, window, ranking, assignments, taxonomy, settings)
+    data = build(
+        ranking,
+        quotes,
+        actions,
+        taxonomy,
+        window.weeks_of_history,
+        settings,
+        latest.date() if latest else None,
+    )
+    rendered = fit(data, settings, llm_shortener(llm))
+    validate(rendered, ranking, settings)
+    record = pulse_json(
+        rendered,
+        ranking,
+        quotes,
+        actions,
+        taxonomy,
+        extra={"theming": theming.to_dict(), "window": window.to_dict(), "tokens": llm.budget.used},
+        max_words=settings.pulse.max_words,
+    )
+    paths = save(rendered, record, out_dir)
+    print(rendered.text)
+    print(f"({rendered.words} words; saved {', '.join(str(p) for p in paths.values())})")
+    flags = record["audit"]["flags"]
+    if flags:
+        print("Check before sending: " + ", ".join(flags))
+    return 0
+
+
 def check_assignments(week_label: str | None, count: int, out: Path) -> int:
     settings = load_settings()
     with ReviewStore.open() as store:
@@ -168,13 +230,13 @@ def check_assignments(week_label: str | None, count: int, out: Path) -> int:
         picked = random.Random(week.label).sample(sorted(rows), min(count, len(rows)))  # noqa: S311
         names = {t.id: t.name for t in taxonomy.themes}
         out.parent.mkdir(parents=True, exist_ok=True)
+        table = [["n", "stars", "review", "theme", "sentiment", "correct (y/n)"]]
+        for n, review_id in enumerate(picked, start=1):
+            row, review = rows[review_id], by_id[review_id]
+            theme = names.get(row["theme_id"], UNASSIGNED)
+            table.append([n, review.rating, review.text, theme, row["sentiment"] or "", ""])
         with out.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle)
-            writer.writerow(["n", "stars", "review", "theme", "sentiment", "correct (y/n)"])
-            for n, review_id in enumerate(picked, start=1):
-                row, review = rows[review_id], by_id[review_id]
-                theme = names.get(row["theme_id"], UNASSIGNED)
-                writer.writerow([n, review.rating, review.text, theme, row["sentiment"] or "", ""])
+            write_csv(table, handle)  # cells can't run as formulas (EC-SEC-06)
     print(f"Wrote {len(picked)} assignments (taxonomy v{taxonomy.version}) to {out}.")
     print("Mark each row y or n; the target is at least 85% y. The file holds review text:")
     print("it is git-ignored; delete it when you're done.")
@@ -196,6 +258,10 @@ def main(argv: list[str] | None = None) -> int:
     rank_cmd.add_argument("--week", help="pulse week (default: newest with data)")
     insights_cmd = sub.add_parser("insights", help="top 3, quotes and action ideas for a week")
     insights_cmd.add_argument("--week", help="pulse week (default: newest with data)")
+    run_cmd = sub.add_parser("run", help="the weekly pulse (only --dry-run for now)")
+    run_cmd.add_argument("--week", help="pulse week (default: newest with data)")
+    run_cmd.add_argument("--dry-run", action="store_true", help="analyse and render, no delivery")
+    run_cmd.add_argument("--out", type=Path, default=Path("output"))
     check_cmd = sub.add_parser("check-assignments", help="write assignments for a person to check")
     check_cmd.add_argument("--week", help="pulse week (default: newest with data)")
     check_cmd.add_argument("--count", type=int, default=50)
@@ -211,6 +277,8 @@ def main(argv: list[str] | None = None) -> int:
             return show_ranking(args.week)
         if args.command == "insights":
             return insights(args.week)
+        if args.command == "run":
+            return run(args.week, args.dry_run, args.out)
         if args.command == "check-assignments":
             return check_assignments(args.week, args.count, args.out)
     except (
@@ -218,6 +286,7 @@ def main(argv: list[str] | None = None) -> int:
         ConfigError,
         LlmError,
         MissingSecretError,
+        RenderError,
         StoreError,
         ThemingError,
         WeekError,
