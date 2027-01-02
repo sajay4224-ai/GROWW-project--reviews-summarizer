@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: install test lint format sample-data
+.PHONY: install test lint format sample-data check-llm
 
 # Public snapshot of Groww Play Store reviews (28 Sep – 20 Dec 2026), see docs/decisions.md.
 SAMPLE_URL ?= https://raw.githubusercontent.com/somya-gupta0606/groww-review-intelligence/main/groww_reviews_final.csv
@@ -23,3 +23,6 @@ sample-data:
 	mkdir -p data/raw
 	curl -fsSL "$(SAMPLE_URL)" -o data/raw/groww_reviews_snapshot.csv
 	@echo "Saved data/raw/groww_reviews_snapshot.csv (git-ignored)"
+
+check-llm:  ## one real Gemini test call (needs GEMINI_API_KEY)
+	$(PYTHON) -m pulse check-llm

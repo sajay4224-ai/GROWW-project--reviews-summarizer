@@ -22,3 +22,10 @@ venv/
 htmlcov/
 dist/
 build/
+
+# Front end (Next.js)
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+.vercel/

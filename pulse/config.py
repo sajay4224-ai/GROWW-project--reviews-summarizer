@@ -13,7 +13,9 @@ is set up.
 from __future__ import annotations
 
 import json
+import os
 import re
+from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar
@@ -174,6 +176,8 @@ class LlmSettings(_Strict):
     temperature: Annotated[float, Field(ge=0, le=2)]
     max_tokens_per_run: PositiveInt
     step_timeout_seconds: PositiveInt
+    max_attempts: Annotated[int, Field(ge=1, le=8)] = 4  # EC-LLM-01, EC-LLM-02
+    retry_base_seconds: Annotated[float, Field(ge=0, le=60)] = 2.0
     safety: SafetySettings
 
     @field_validator("free_tier")
@@ -377,6 +381,17 @@ def load_taxonomy(path: Path | None = None) -> Taxonomy:
     return _validate(Taxonomy, _read_json(path), path.name)
 
 
-def load_mcp_config(path: Path | None = None) -> McpConfig:
+# Deployment settings that override mcp.yaml when set (Vercel and GitHub Actions).
+DOC_ID_ENV = "PULSE_GOOGLE_DOC_ID"
+RECIPIENT_ENV = "PULSE_RECIPIENT_EMAIL"  # one address, or several separated by commas
+
+
+def load_mcp_config(path: Path | None = None, env: Mapping[str, str] | None = None) -> McpConfig:
     path = path or CONFIG_DIR / "mcp.yaml"
-    return _validate(McpConfig, _read_yaml(path), path.name)
+    env = os.environ if env is None else env
+    data = _read_yaml(path)
+    if doc_id := env.get(DOC_ID_ENV, "").strip():
+        data.setdefault("docs", {})["document_id"] = doc_id
+    if recipients := env.get(RECIPIENT_ENV, "").strip():
+        data.setdefault("gmail", {})["to"] = [a for a in recipients.split(",") if a.strip()]
+    return _validate(McpConfig, data, path.name)

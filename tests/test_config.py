@@ -215,6 +215,25 @@ def test_repository_mcp_template_cannot_be_used_until_filled_in(config_dir: Path
     assert "mcp.yaml: gmail.to:" in message
 
 
+def test_doc_and_recipient_come_from_environment(config_dir: Path) -> None:
+    env = {
+        "PULSE_GOOGLE_DOC_ID": "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdEFG/edit",
+        "PULSE_RECIPIENT_EMAIL": "pulse-team@example.com, lead@example.com",
+    }
+    mcp = load_mcp_config(config_dir / "mcp.yaml", env=env)
+    assert mcp.docs.document_id == env["PULSE_GOOGLE_DOC_ID"]
+    assert mcp.gmail.to == ["pulse-team@example.com", "lead@example.com"]
+
+
+def test_bad_recipient_from_environment_is_rejected(config_dir: Path) -> None:
+    env = {
+        "PULSE_GOOGLE_DOC_ID": "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdEFG",
+        "PULSE_RECIPIENT_EMAIL": "not-an-address",
+    }
+    with pytest.raises(ConfigError, match="gmail.to"):
+        load_mcp_config(config_dir / "mcp.yaml", env=env)
+
+
 def _mcp_with(**changes) -> dict:
     data = json.loads(json.dumps(VALID_MCP))
     for dotted, value in changes.items():

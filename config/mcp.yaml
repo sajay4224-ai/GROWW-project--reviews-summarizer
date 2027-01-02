@@ -17,8 +17,8 @@ tools:                           # the allowlist: nothing else is ever called
   create_draft: create_gmail_draft
 
 docs:
-  document_id: ""                # TODO: URL of the running pulse document (Phase 11)
+  document_id: ""                # set PULSE_GOOGLE_DOC_ID (the running pulse document)
 
 gmail:
-  to: []                         # TODO: recipient address or alias (pending decision)
+  to: []                         # set PULSE_RECIPIENT_EMAIL (comma-separated for several)
   html: false

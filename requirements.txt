@@ -1,0 +1,9 @@
+# Python dependencies for the Vercel functions in api/ (keep in step with pyproject.toml).
+google-genai>=3.12,<4
+mcp>=2,<3
+pydantic>=2.7,<3
+pyyaml>=6
+charset-normalizer>=3.3
+tzdata
+sqlalchemy>=2.0,<3
+psycopg[binary]>=3.1,<4

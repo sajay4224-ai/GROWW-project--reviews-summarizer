@@ -59,6 +59,8 @@ llm:
   temperature: 0.2
   max_tokens_per_run: 2000000    # EC-LLM-07
   step_timeout_seconds: 300      # EC-LLM-08
+  max_attempts: 4                # for 429 and 5xx errors (EC-LLM-01, EC-LLM-02)
+  retry_base_seconds: 2          # backoff: 2, 4, 8 s, plus jitter
   safety:                        # so angry but normal reviews aren't blocked (EC-LLM-03)
     harassment: BLOCK_ONLY_HIGH
     hate_speech: BLOCK_ONLY_HIGH

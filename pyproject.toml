@@ -9,7 +9,7 @@ description = "Weekly pulse of Groww Play Store reviews: themes, quotes and acti
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "google-genai>=1.0",          # Gemini (Phase 4)
+    "google-genai>=3.12,<4",          # Gemini (Phase 4)
     "mcp>=2,<3",                  # MCP client for gmail-docs-mcp (Phase 9); 2.x uses snake_case fields
     "pydantic>=2.7,<3",
     "pyyaml>=6",

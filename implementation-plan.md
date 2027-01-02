@@ -17,13 +17,13 @@ This plan builds the system described in [architecture.md](architecture.md), pha
 | 8 | Rendering and validation | ≤250-word pulse file | 7 | 1.5 days |
 | 9 | MCP delivery | Delivery code for `gmail-docs-mcp`, built and tested against a fake server | 0 (can run in parallel with 1–8) | 2 days |
 | 10 | Orchestrator, run states, CLI and API | `run`, `resume`, `--dry-run`; time-budgeted steps; Vercel Python endpoints | 8, 9 | 3 days |
-| 11 | Vercel deployment, MCP server and operations | Back end on Vercel with Postgres and Blob storage, `gmail-docs-mcp` signed in, first real delivery, Vercel Cron, alerts, runbook | 10 | 3 days |
+| 11 | Vercel deployment, MCP server and operations | Front end and API on Vercel Hobby with Postgres, `gmail-docs-mcp` signed in, first real delivery, weekly GitHub Actions run, alerts, runbook | 10 | 3 days |
 | 12 | End-to-end testing, pilot and launch | Signed-off first pulses | 11, 13 | 3 days + 2–3 pilot weeks |
 | 13 | Front end on Vercel | Dashboard for runs, pulses and uploads, with sign-in | 10 (can run in parallel with 11) | 3–4 days |
 
 The effort figures are rough estimates for one developer, to help with planning. They assume the open decisions in Phase 0 are answered quickly.
 
-**Status:** Phases 0–3 are built, with tests passing in CI. Phase 13 is numbered last because it was added later; it runs alongside Phase 11 and must be done before launch.
+**Status:** Phases 0–4 are built, with tests passing in CI. Phase 13 (the front end) is built against example data and the API endpoints that exist so far; it fills in as Phases 5–10 land. It is numbered last because it was added later.
 
 **Deployment:** the front end and the back end both run on **Vercel** (architecture §12). The pipeline stays a plain Python package, with the CLI for local use and thin Vercel functions in front of it.
 
@@ -220,6 +220,8 @@ flowchart LR
 
 ## Phase 4: LLM client wrapper
 
+**Status: done, except the real test call**, which needs `GEMINI_API_KEY`: run `make check-llm`. Built: `pulse/llm.py` (structured output from JSON Schema, re-validation with Pydantic and step checks, safety blocks, `MAX_TOKENS`, resend, retries with backoff, token budget, per-call timeout, no tools), versioned prompts in `pulse/prompts/` with the shared data-not-instructions preamble, and `python -m pulse check-llm`. The request the real SDK builds was checked against a local fake server. Context caching (step 13) is left to Gemini's implicit caching: the fixed preamble comes first.
+
 **Goal:** one module through which every Gemini call goes, with structured output, retries, checks and cost tracking done the same way everywhere.
 
 *Can run in parallel with Phases 1–3.*
@@ -257,7 +259,7 @@ All with a fake client that returns recorded responses:
 ### Exit criteria
 
 - [ ] One real test call to each configured model succeeds with a structured response.
-- [ ] Every path above is covered by tests.
+- [x] Every path above is covered by tests.
 
 ---
 
@@ -375,7 +377,8 @@ All with a fake client that returns recorded responses:
 1. **Template** (`pulse/templates/pulse.md.j2`): header, top themes, quotes, next steps, as in architecture §3.9. It handles 1–3 themes and 2–3 quotes without empty bullets, with short notes when fewer are shown. (EC-RN-06, EC-TH-05)
 2. **Header notes:** "Low volume: N reviews" (EC-DATA-02), "History: N weeks" on early runs (EC-DATA-03), "Data up to <date>" for a stale export (EC-IN-14), "Spike on <date>" (EC-DATA-04), "lightly masked" (EC-Q-08).
 3. **Escaping:** escape Markdown and HTML characters inside quotes, so review text can't change the layout. (EC-RN-02, EC-SEC-03)
-4. **Unicode:** keep UTF-8, including emoji and Devanagari. (EC-RN-03)
+4. **Unicode:** keep UTF-8, including emoji. (EC-RN-03)
+4b. **How users felt:** a short line with the week's most-used emojis and their tone, from `pulse/emotions.py` (counted once per review), in the pulse and in the data the front end shows, per theme too.
 5. **Word count:** one fixed rule (split on whitespace), aiming for 230 words with 250 as the hard limit. (EC-RN-05)
 6. **Trimming steps** (architecture §4.6): shorten rationales (one small LLM call with a word budget), then drop trend text, then shorten quotes with "…". Over 250 after all steps → `FAILED_RENDER`. (EC-RN-01)
 7. **Final checks:** counts (at most 3 / 3 / 3), PII scan of the whole text, shares not over 100%. (EC-RN-07)
@@ -459,8 +462,8 @@ Against the fake server:
 6. **Exit codes:** 0 for `DELIVERED` or `SKIPPED_NO_DATA`, non-zero for any failure or `PARTIAL`, so schedulers report problems. (EC-OPS-11)
 7. **Storage backends:** run records, week locks (a row with a lease that expires), the taxonomy and rendered pulses go in the database, so the same code works on Vercel. Local runs can still write copies to `output/`. (EC-VER-06)
 8. **Time-budgeted steps:** `advance(run_id, deadline)` runs states until about 80% of the time limit is used, and stops only at the end of a state or of an assignment batch. Delivery always happens in one invocation. (EC-VER-01, EC-VER-02)
-9. **Vercel functions** under `api/`: cron entry point (checks `CRON_SECRET`), start / advance / resume run, list runs, read a pulse, Blob upload token and ingest an upload. Each is a thin wrapper around `pulse/`. (EC-VER-04)
-10. **Blob source:** a `ReviewSource` that reads an uploaded export from private Blob storage and deletes it after a successful ingestion. (EC-PII-12, EC-VER-09)
+9. **Vercel functions** under `api/`: `run_pulse.py` (start or continue a run), `pulse_latest.py` (the latest pulse), `upload.py` (already built). Upload and run need `PULSE_TRIGGER_SECRET`. Each is a thin wrapper around `pulse/web.py`. (EC-VER-04)
+10. **`python -m pulse run`** for the GitHub Actions workflow, with the same steps and store.
 
 ### Tests
 
@@ -480,17 +483,17 @@ Against the fake server:
 
 ## Phase 11: Vercel deployment, MCP server and operations
 
-**Goal:** deploy the back end to Vercel with its database and storage, sign in the real `gmail-docs-mcp` server now that the pipeline exists, make the first real delivery, then run the pulse every week without anyone starting it, and make sure failures get noticed.
+**Goal:** deploy the front end and API to Vercel Hobby (free) with the database, set up the weekly GitHub Actions run, sign in the real `gmail-docs-mcp` server now that the pipeline exists, make the first real delivery, then run the pulse every week without anyone starting it, and make sure failures get noticed.
 
 ### Steps: Vercel and the MCP server
 
-1. **Vercel project:** create it, connect the repository, and add `vercel.json` (Python functions under `api/`, `maxDuration`, the cron schedule) and `requirements.txt`. Choose the plan (Hobby or Pro, see architecture §11).
-2. **Database and storage:** add Neon Postgres and private Blob storage through the Vercel Marketplace. `DATABASE_URL` and `BLOB_READ_WRITE_TOKEN` are set automatically. Use the pooled connection URL, with one retry after a short wait, because Neon can scale to zero (EC-VER-07). Create the tables and seed the taxonomy from `config/themes.json`. A start-up check refuses to run on Vercel with file-based storage (EC-VER-06).
-3. **Secrets:** add `GEMINI_API_KEY`, `CRON_SECRET`, the internal advance secret, and the MCP token and client JSON as encrypted environment variables. (EC-SEC-04)
-4. **Install `gmail-docs-mcp` in the functions:** list [sajay4224-ai/MCP-server](https://github.com/sajay4224-ai/MCP-server) in `requirements.txt` (the repository must be installable by Vercel's build). Confirm its own test suite passes on a laptop first.
+1. **Vercel project** on Hobby: connect the repository (Next.js at the root, Python functions in `api/`, `requirements.txt`).
+2. **Database:** add Neon Postgres (free tier) through the Vercel Marketplace; `DATABASE_URL` is set automatically, and the same URL goes into GitHub Secrets. Use the pooled connection URL, with one retry after a short wait, because Neon can scale to zero (EC-VER-07). Create the tables and seed the taxonomy from `config/themes.json`. A start-up check refuses to run on Vercel with file-based storage (EC-VER-06).
+3. **Secrets**, in Vercel and GitHub Secrets: `GEMINI_API_KEY`, `PULSE_TRIGGER_SECRET`, `GOOGLE_CREDENTIALS_JSON`, `GOOGLE_TOKEN_JSON`; settings `PULSE_GOOGLE_DOC_ID`, `PULSE_RECIPIENT_EMAIL`. (EC-SEC-04)
+4. **Install `gmail-docs-mcp`:** `gmail-docs-mcp @ git+https://github.com/sajay4224-ai/MCP-server` in `requirements.txt` and in the workflow. The repository is private: give Vercel's build and GitHub Actions read access first (decisions item 14). Confirm its own test suite passes on a laptop first.
 5. **Google Cloud setup** (one time): enable the Gmail API and the Google Docs API, configure the OAuth consent screen, and create a **Desktop app** OAuth client.
-6. **Sign in on a laptop** with `gmail-docs-mcp auth`, with the Google account that will own the drafts, and copy the token JSON into its Vercel environment variable. (EC-VER-08)
-7. **Create the running pulse document** in Google Docs with that account, share it with the stakeholders, and put its URL in `config/mcp.yaml`.
+6. **Sign in on a laptop** with `gmail-docs-mcp auth`, with the Google account that will own the drafts, and copy the token JSON into `GOOGLE_TOKEN_JSON` in Vercel and GitHub Secrets. (EC-VER-08)
+7. **Create the running pulse document** in Google Docs with that account, share it with the stakeholders, and set `PULSE_GOOGLE_DOC_ID` to its URL.
 8. **Check the connection:** the `check-mcp` endpoint (and `python -m pulse check-mcp` locally) must find `append_to_google_doc` and `create_gmail_draft` with the expected schemas.
 9. **Offline integration test:** run the delivery tests against the real server with no token, confirming the authentication error is recognized. (EC-MCP-02)
 10. **Smoke test on a preview deployment:** a real run with a **test** document and a test recipient: one appended section and one draft, then a rerun that appends and drafts nothing. Remove the test section and draft afterwards.
@@ -499,7 +502,7 @@ Against the fake server:
 ### Steps: scheduling and operations
 
 12. **Export hand-off:** agree how each week's export arrives: uploaded on the front end's upload page by a named person, or copied automatically from the export's storage location using the team's existing access. Until then, the public snapshot is used. Document it in the runbook.
-13. **Schedule:** Vercel Cron, `30 3 * * 1` (Monday 09:00 IST). On Hobby it may fire up to 59 minutes late; the week lock makes a duplicate firing harmless. (EC-OPS-05, EC-VER-03)
+13. **Schedule:** a GitHub Actions workflow, `30 3 * * 1` (Monday 09:00 IST), with GitHub Secrets. Its review data: decisions item 13 (only a derived, scrubbed file may be committed). The week lock makes a late or repeated run harmless. (EC-OPS-05, EC-VER-03)
 14. **Failure alert:** a failed run shows on the front end's runs page and returns an error status that Vercel's alerts pick up. Optionally, the pipeline also creates a "Pulse run failed: <reason>" draft to the same recipient. (EC-OPS-11)
 15. **Gap detection:** each run checks the previous week's run record and notes a missed week in its own record. (EC-OPS-04)
 16. **Token and cost report:** a per-run summary of tokens used, against the budget. (EC-LLM-07)
@@ -550,28 +553,28 @@ Against the fake server:
 
 ## Phase 13: Front end on Vercel
 
-**Goal:** a small dashboard where the team starts and follows runs, reads pulses and uploads exports, without a terminal.
+**Goal:** a one-page dashboard where the team reads the weekly pulse, opens a detailed summary per theme, uploads exports and starts a run, without a terminal.
 
-*Runs in parallel with Phase 11; needed before launch (Phase 12).*
+**Status: built** (`src/`, Next.js App Router), with example data until Phases 5–10 produce real pulses. [Design preview](https://claude.ai/artifact/8rHv6QTgrsXGC1k4Hun83f).
 
 ### Steps
 
-1. **Decide** the framework (Next.js is the usual choice on Vercel) and the sign-in method (Vercel deployment protection, or Google sign-in with an allowlist). See architecture §11.
-2. **Runs page:** each run's week, state, flags and timings; buttons for dry run, run and resume, and the two `DOC_UNCERTAIN` choices. Shows progress while a run advances across invocations.
-3. **Pulse page:** the rendered pulse for a week, exactly as delivered, with its checks and flags.
-4. **Upload page:** the browser uploads an export straight to private Blob storage with a short-lived token, then asks the back end to ingest it. Shows the ingestion report (rows read, kept, dropped by reason). (EC-VER-09)
-5. **Settings page (read-only):** the active config, taxonomy version, and whether each secret is set.
+1. ~~Decide~~ **Decided:** Next.js (App Router); no sign-in, upload and run need `PULSE_TRIGGER_SECRET`.
+2. **Overview:** the finding as the title, highlighted top themes, key figures, how users felt (emojis and tone), the themes chart with a table view, and a card per top theme. Dark, one validated colour per theme.
+3. **Detailed summary:** opens on a click; per theme (quote, action, numbers, emojis) or the whole pulse as delivered, with Copy.
+4. **Upload:** the file goes as the request body to `/api/upload` (up to 4 MB); the ingestion report is shown (rows read, kept, dropped by reason). (EC-VER-09)
+5. **Run:** `/api/run_pulse`; until Phase 10 it answers that the run isn't built yet.
 6. **Privacy:** no page shows stored review text outside published quotes, and there is no export of review data. (EC-VER-05)
+7. **Still to do:** show run progress and `DOC_UNCERTAIN` choices once Phase 10 stores runs; `/api/pulse_latest` returns real pulses once Phase 9 stores them.
 
 ### Tests
 
-- Every page and call redirects or fails without sign-in.
-- An upload of a non-CSV/JSON file is refused before ingestion.
-- No response from the back end to the front end contains review text other than published quotes.
+- Done: upload and run refuse a missing or wrong secret; a non-CSV/JSON, empty or too-large file is refused; the upload reply holds no review text (`tests/test_web.py`). The page was checked at 400, 720 and 1280 px with no sideways scroll, and an upload of the snapshot through the page kept 9,497 reviews, as in Phase 3.
+- CI type-checks and builds the front end.
 
 ### Exit criteria
 
-- [ ] A team member can upload the snapshot, start a dry run, watch it finish and read the pulse, all from the browser.
+- [ ] A team member can upload the snapshot, start a run, watch it finish and read the pulse, all from the browser (needs Phase 10).
 
 ---
 

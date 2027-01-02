@@ -47,10 +47,12 @@ flowchart TB
     USER([Team member])
 
     subgraph Vercel["Vercel project"]
-        WEB[Front end<br/>dashboard: runs, pulses, uploads]
-        API[Python functions<br/>/api/...]
-        CRON[Vercel Cron<br/>Monday 09:00 IST]
-        subgraph Run["Pipeline, inside a function invocation"]
+        WEB[Front end, Next.js<br/>overview, detail, upload, run]
+        API[Python functions<br/>/api/upload, run_pulse, pulse_latest]
+    end
+    CRON[GitHub Actions<br/>weekly, Monday 09:00 IST]
+    subgraph Runner["Pipeline: in GitHub Actions, or a Vercel function"]
+        subgraph Run["Pipeline steps"]
             ORCH[Run orchestrator<br/>time-budgeted steps]
             ING[Ingestion + PII scrub + filter]
             ANA[Analysis: themes, ranking,<br/>quotes, actions]
@@ -58,10 +60,9 @@ flowchart TB
             DEL[Delivery: MCP client]
             TMCP[gmail-docs-mcp<br/>subprocess over stdio]
         end
-        PG[(Postgres, Neon<br/>reviews, assignments, taxonomy,<br/>runs, locks, pulses)]
-        BLOB[(Blob storage, private<br/>uploaded exports)]
-        ENV[[Encrypted env vars<br/>Gemini key, DB URL,<br/>MCP token, CRON_SECRET]]
+        ENV[[Secrets: Vercel env vars, GitHub Secrets<br/>Gemini key, DB URL, Google token,<br/>PULSE_TRIGGER_SECRET]]
     end
+    PG[(Postgres, Neon<br/>reviews, assignments, taxonomy,<br/>runs, locks, pulses)]
 
     subgraph Google["Google"]
         CL[Gemini API]
@@ -70,13 +71,13 @@ flowchart TB
         GM[(Gmail drafts)]
     end
 
-    USER -->|signs in, uploads export,<br/>views runs and pulses| WEB
-    WEB -->|upload with a short-lived token| BLOB
+    USER -->|views the pulse; uploads and runs<br/>with the trigger secret| WEB
     WEB --> API
-    CRON -->|bearer CRON_SECRET| API
-    API --> ORCH
+    API -->|upload| ING
+    API -->|run button| ORCH
+    CRON --> ORCH
+    API -->|latest pulse| PG
     ORCH --> ING
-    BLOB --> ING
     ING --> PG
     ORCH --> ANA
     PG <--> ANA
@@ -93,7 +94,7 @@ flowchart TB
 Trust boundaries:
 
 - **Raw reviews** cross into the project only as export files: uploaded through the front end into private Blob storage (or dropped into `data/raw/` locally). Identity fields are removed at that boundary, and the upload is deleted after ingestion (§3.1).
-- **The front end** only shows pulses, counts, flags and run states. Every page and back-end endpoint requires a signed-in team member; the cron endpoint requires Vercel's `CRON_SECRET` (§12.5).
+- **The front end** only shows pulses, counts, emojis and flags, never stored review text beyond the published quotes. Upload and run require the `PULSE_TRIGGER_SECRET` (§12.5).
 - **The Gemini API** only ever receives scrubbed review text and the review's hashed `review_id`. Its credential (an API key, or a Google Cloud service account for Vertex AI) is separate from the MCP server's Gmail and Docs token.
 - **Google credentials** belong to the MCP server. It reads its OAuth token from the file named by `GOOGLE_TOKEN_FILE`, created once by a person with `gmail-docs-mcp auth`. On a laptop that file is `~/.config/gmail-docs-mcp/token.json`. On Vercel the token is kept in an encrypted environment variable and written to a private `/tmp` file just for delivery, then deleted (§12.6). The pipeline never parses or logs the token.
 
@@ -933,7 +934,7 @@ Because the server starts over stdio on the same machine, the network and client
 
 ## 7. Scheduling and operations
 
-**Trigger:** weekly, on Monday at 09:00 IST (03:30 UTC), by **Vercel Cron** calling the run endpoint (§12.4). On the Hobby plan a cron job can fire up to 59 minutes late. The target week is always the last complete Monday–Sunday week in IST, whatever timezone the scheduler uses. (EC-OPS-05)
+**Trigger:** weekly, on Monday at 09:00 IST (03:30 UTC), by a scheduled **GitHub Actions** workflow (§12.4), or from the front end's run button. A scheduled workflow can start a few minutes late. The target week is always the last complete Monday–Sunday week in IST, whatever timezone the scheduler uses. (EC-OPS-05)
 
 The commands below are the local CLI. On Vercel the same actions are back-end endpoints, used from the front end (§12.5).
 
@@ -979,14 +980,14 @@ The commands below are the local CLI. On Vercel the same actions are back-end en
 ├── architecture.md
 ├── edge-case-scenarios.md
 ├── implementation-plan.md
-├── vercel.json            # functions, cron schedule, max duration
+├── package.json           # front end (Next.js), next.config.ts, tsconfig.json
+├── src/                   # front end: app/ (page, styles), components/, lib/
 ├── requirements.txt       # Python dependencies for the Vercel functions
-├── api/                   # Vercel Python functions (thin wrappers around pulse/)
-│   ├── cron/weekly.py     # cron entry point (checks CRON_SECRET)
-│   ├── runs.py            # start, advance, resume, list runs
-│   ├── uploads.py         # short-lived Blob upload tokens, ingest an upload
-│   └── pulses.py          # list and read rendered pulses
-├── web/                   # front end (framework to be decided, §11)
+├── api/                   # Vercel Python functions (thin wrappers around pulse/web.py)
+│   ├── upload.py          # POST: ingest an export (needs the trigger secret)
+│   ├── run_pulse.py       # POST: start the weekly run (needs the trigger secret)
+│   └── pulse_latest.py    # GET: the latest pulse
+├── scripts/dev_api.py     # serves api/ locally for `npm run dev`
 ├── config/
 │   ├── settings.yaml      # window, ranking weights, thresholds, recipient,
 │   │                      # languages, column aliases, Gemini models,
@@ -1010,6 +1011,10 @@ The commands below are the local CLI. On Vercel the same actions are back-end en
 │   ├── privacy.py         # PII scrubber
 │   ├── language.py        # language detection, text cleaning
 │   ├── store.py           # review store (SQLAlchemy: SQLite / Postgres), window, dedupe
+│   ├── llm.py             # the one Gemini client: schemas, retries, budget (Phase 4)
+│   ├── prompts/           # versioned prompts and the shared data-not-instructions preamble
+│   ├── emotions.py        # the emojis reviewers used, and their tone
+│   ├── web.py             # what the API functions do
 │   ├── data/names.txt     # name list for the PII scrubber
 │   ├── llm.py             # Gemini client (google-genai), schemas, retries, budget
 │   ├── prompts/           # versioned prompts
@@ -1058,97 +1063,73 @@ The commands below are the local CLI. On Vercel the same actions are back-end en
 1. ~~Review source~~ **Answered for now:** a published public snapshot (`make sample-data`). **Still needed:** a source with new reviews every week, before live runs.
 2. ~~Team MCP server details~~ **Answered:** `gmail-docs-mcp`, local over stdio, tools confirmed (§6).
 3. ~~Language~~ **Answered:** Python 3.11 or newer for the pipeline. Only English reviews are used (§3.3).
-4. **Recipient:** which email address or alias receives the draft?
-5. ~~Docs layout~~ **Answered by the server's tools:** one running document, a section appended per week (§3.10). Still needed: the document's URL.
-6. ~~Gemini model~~ **Answered:** Gemini 2.5 Flash for every step. **Still needed:** a paid Gemini API key or Vertex AI (§5).
-7. ~~Where scheduled runs happen~~ **Answered:** Vercel, with Vercel Cron (§12).
-8. **Front end:** what it must do beyond the proposal in §12.2, and which framework (Next.js is the usual choice on Vercel).
-9. **Vercel plan:** Hobby (300 s per invocation, cron once a day with up to 59 minutes' delay) or Pro (up to 800 s, precise cron). The design works on both; Pro makes runs faster and timing exact.
-10. **Sign-in for the front end:** Vercel's deployment protection for the team, or sign-in with Google accounts from an allowlist.
+4. ~~Recipient~~ **Answered:** `PULSE_RECIPIENT_EMAIL` (an environment variable). Still needed: its value.
+5. ~~Docs layout~~ **Answered by the server's tools:** one running document, a section appended per week (§3.10). The document comes from `PULSE_GOOGLE_DOC_ID`; still needed: its value.
+6. ~~Gemini model~~ **Answered:** Gemini 2.5 Flash for every step. Reached with `GEMINI_API_KEY` from a paid project (§5).
+7. ~~Where scheduled runs happen~~ **Answered:** a weekly **GitHub Actions** workflow (§12.4). Vercel hosts the front end and the API.
+8. ~~Front end~~ **Answered:** a one-page Next.js (App Router) dashboard (§12.2).
+9. ~~Vercel plan~~ **Answered:** Hobby (free). Its 300 s function limit is why the weekly run is in GitHub Actions.
+10. ~~Sign-in for the front end~~ **Answered:** no sign-in; upload and run need `PULSE_TRIGGER_SECRET` (§12.5).
 11. **Database:** Neon Postgres through the Vercel Marketplace (assumed), or another Postgres.
-12. **`gmail-docs-mcp` on Vercel:** the server repository must be installable by Vercel's build (public, or reachable with a deploy token). The alternative is running it over HTTP as its own service (§12.6).
+12. **`gmail-docs-mcp` install:** installed from git, but the repository is **private**, so Vercel's build and GitHub Actions need read access to it (§12.6).
+13. **Dataset for the scheduled run:** a committed dataset was asked for; only a derived, scrubbed file can be committed, after its licence is checked (decisions item 13).
 
 ## 12. Deployment on Vercel
 
-Both the front end and the back end are deployed to one Vercel project. The back end is a set of **Python functions** that call the same `pulse/` package the CLI uses.
+The front end and the API are one Vercel project on the **Hobby (free) plan**. The weekly run itself happens in **GitHub Actions**, which has no 300 s limit. Both call the same `pulse/` package the CLI uses.
 
 ### 12.1 What runs where
 
-| Part | Vercel feature | Notes |
+| Part | Where | Notes |
 | --- | --- | --- |
-| Front end | Static and server-rendered pages | Dashboard for runs, pulses, flags and uploads (§12.2). |
-| Back end | Python functions under `api/` | Thin HTTP wrappers around `pulse/`. Python 3.12 or newer on Vercel. |
-| Weekly trigger | Vercel Cron (`vercel.json`) | `30 3 * * 1` (Monday 03:30 UTC = 09:00 IST). |
-| Review store, runs, locks, taxonomy, pulses | Postgres (Neon, through the Vercel Marketplace) | `DATABASE_URL`, pooled connection. |
-| Uploaded exports | Vercel Blob, private | Deleted after ingestion. |
-| Secrets | Encrypted environment variables | `GEMINI_API_KEY`, `DATABASE_URL`, `BLOB_READ_WRITE_TOKEN`, `CRON_SECRET`, `GMAIL_DOCS_MCP_TOKEN_JSON`, `GMAIL_DOCS_MCP_CLIENT_JSON`. |
+| Front end | Vercel: Next.js (App Router), `src/` | One page: overview, detailed summary, upload and run (§12.2). |
+| API | Vercel: Python functions, `api/run_pulse.py`, `api/upload.py`, `api/pulse_latest.py` | Thin HTTP wrappers around `pulse/web.py`. |
+| Weekly run | GitHub Actions, scheduled `30 3 * * 1` (Monday 09:00 IST) | Uses GitHub Secrets. Can also be started from the front end's run button. |
+| Review store, runs, pulses | Postgres (Neon free tier, assumed) from `DATABASE_URL` | Shared by Vercel and GitHub Actions. Required on Vercel (EC-VER-06). |
+| Secrets | Vercel environment variables and GitHub Secrets | `GEMINI_API_KEY`, `DATABASE_URL`, `PULSE_TRIGGER_SECRET`, `GOOGLE_CREDENTIALS_JSON`, `GOOGLE_TOKEN_JSON`; settings `PULSE_GOOGLE_DOC_ID`, `PULSE_RECIPIENT_EMAIL`. |
 
-### 12.2 Front end (proposal, to be confirmed)
+### 12.2 Front end
 
-| Page | What it shows or does |
+A single page, dark, with one colour per theme (validated for colour-blind readers). [Design preview](https://claude.ai/artifact/8rHv6QTgrsXGC1k4Hun83f) with example data.
+
+| Part | What it shows or does |
 | --- | --- |
-| Runs | Each run's week, state, flags and timings. Buttons: dry run, run, resume, and, for `DOC_UNCERTAIN`, "section is in the doc" / "section is missing". |
-| Pulse | The rendered pulse for a week, exactly as delivered, with its checks and flags. |
-| Upload | Upload an export file. The browser sends it **straight to private Blob storage** with a short-lived token, so large files never pass through a function (EC-VER-09). The back end then ingests it and deletes it. |
-| Settings (read-only) | The active config, taxonomy version and whether each secret is set (never its value). |
+| Overview | The finding as the title ("Withdrawals and payments leads this week's reviews"), the top themes highlighted with their shares, key figures (reviews, themes, words of 250, when generated), **how users felt** (the emojis reviewers used and their tone), the themes chart (up to 5) and a card per top theme with its quote and action. |
+| Detailed summary | Opens when a theme or card is clicked: that theme's quote, action, numbers and emojis; or the whole pulse with its text as delivered, with Copy. |
+| Data and runs | Upload a CSV or JSON export (up to 4 MB, under Vercel's request limit) and start the weekly run. Both need the trigger secret. |
 
 The front end never shows stored review text outside the quotes of published pulses, and offers no export of review data (EC-VER-05).
 
 ### 12.3 Runs as resumable steps
 
-A function invocation may last at most 300 s on Hobby or 800 s on Pro. The first run classifies the whole 12-week window and can take longer than that, so a run is never tied to one invocation (EC-VER-01, EC-VER-02):
+The scheduled run in GitHub Actions has no such limit. A run started from the front end runs in a Vercel function, which may last at most 300 s on Hobby; the first run classifies the whole 12-week window and can take longer, so a run is never tied to one invocation (EC-VER-01, EC-VER-02):
 
 1. Each invocation loads the run from Postgres and runs steps of the state machine (§4.8) until about 80% of its time limit has passed.
 2. It stops only at a safe point: the end of a state, or the end of an assignment batch, whose results are already saved.
-3. If the run isn't finished, it saves its state and calls the advance endpoint again, authenticated with an internal secret, then returns.
+3. If the run isn't finished, it saves its state and returns; the next invocation (from the front end, or the scheduled run) continues it.
 4. Delivery (the append and the draft) always happens in one invocation, with the timeouts of §3.10.
 
-```mermaid
-sequenceDiagram
-    participant C as Vercel Cron
-    participant F as /api/runs (function)
-    participant DB as Postgres
-    participant G as Gemini API
-    participant M as gmail-docs-mcp (subprocess)
-    C->>F: Monday 03:30 UTC, bearer CRON_SECRET
-    F->>DB: take the week lock (lease), create the run
-    F->>F: ingest uploads, scrub, store
-    F->>G: theme assignment batches
-    F->>DB: save each finished batch
-    Note over F: about 80% of the time limit used
-    F->>DB: save the state (ANALYSING, batch 14 of 30)
-    F->>F: call /api/runs/advance for this run
-    F->>DB: load the state, continue
-    F->>G: remaining batches, quotes, actions
-    F->>DB: save the rendered pulse (RENDERED)
-    F->>M: start, list_tools, append, create draft
-    F->>DB: DELIVERED, release the lock
-```
+### 12.4 The weekly schedule
 
-### 12.4 Cron
+- A GitHub Actions workflow runs `python -m pulse run` every Monday at 03:30 UTC (09:00 IST), with the secrets above from GitHub Secrets. GitHub's schedule can start a few minutes late; the target week comes from the IST clock, and the week lock and "already delivered" check make a late or repeated run harmless (EC-VER-03).
+- Its review data: see decisions item 13. Raw review data is never committed.
 
-- The schedule is in `vercel.json`. Vercel calls the endpoint with `Authorization: Bearer <CRON_SECRET>`; any other caller gets 401 (EC-VER-04).
-- On Hobby, a cron job runs at most once a day and may fire up to 59 minutes late. The target week is computed from the IST clock, so a late start still targets the right week. The week lock and the "already delivered" check make a duplicate firing harmless (EC-VER-03).
+### 12.5 API endpoints
 
-### 12.5 Back-end endpoints
+| Endpoint | Used by | Does | Needs |
+| --- | --- | --- | --- |
+| `GET /api/pulse_latest` | Front end | The latest pulse and its themes, or 404 before the first pulse. | nothing: a pulse has no personal data |
+| `POST /api/upload` | Front end | Ingests an export sent as the request body (name in `X-Filename`): English only, scrubbed, into the store. Returns the ingestion report, never review text. | `Authorization: Bearer <PULSE_TRIGGER_SECRET>` |
+| `POST /api/run_pulse` | Front end | Starts the weekly run. | the same |
 
-| Endpoint | Used by | Does |
-| --- | --- | --- |
-| `GET /api/cron/weekly` | Vercel Cron | Starts this week's run (needs `CRON_SECRET`). |
-| `POST /api/runs` | Front end | Start a run or a dry run for a week. |
-| `POST /api/runs/{id}/advance` | The back end itself | Continue a run (internal secret). |
-| `POST /api/runs/{id}/resume` | Front end | Resume a failed run; settle a `DOC_UNCERTAIN` run. |
-| `GET /api/runs`, `GET /api/pulses/{week}` | Front end | Read run records and pulses. |
-| `POST /api/uploads/token`, `POST /api/uploads/{id}/ingest` | Front end | Blob upload token; ingest an uploaded export. |
-
-Every endpoint except the cron and advance endpoints requires a signed-in team member (§11 item 10).
+The secret is compared in constant time. Without `PULSE_TRIGGER_SECRET` set on the server, upload and run are off (503) (EC-VER-04).
 
 ### 12.6 The MCP server on Vercel
 
 The design keeps `gmail-docs-mcp` as a **stdio subprocess**, now started inside the function invocation that delivers:
 
-- The server is listed as a dependency in `requirements.txt`, so Vercel's build installs it with the functions.
-- Before delivery, the pipeline writes `GMAIL_DOCS_MCP_TOKEN_JSON` and `GMAIL_DOCS_MCP_CLIENT_JSON` to files in a private `/tmp` folder (owner-only), points `GOOGLE_TOKEN_FILE` and `GOOGLE_CLIENT_SECRETS_FILE` at them, starts the server, and deletes the files afterwards, even on failure (EC-VER-08).
+- The server is installed from git (`gmail-docs-mcp @ git+https://github.com/sajay4224-ai/MCP-server`). The repository is private, so Vercel's build and GitHub Actions need read access (decisions item 14).
+- Before delivery, the pipeline writes `GOOGLE_TOKEN_JSON` and `GOOGLE_CREDENTIALS_JSON` to files in a private `/tmp` folder (owner-only), points `GOOGLE_TOKEN_FILE` and `GOOGLE_CLIENT_SECRETS_FILE` at them, starts the server, and deletes the files afterwards, even on failure (EC-VER-08).
 - The server refreshes the access token in memory; the refresh token in the environment variable stays valid until someone revokes it. After a revocation, `gmail-docs-mcp auth` is run again on a laptop and the variable is updated (EC-MCP-02).
 - **Alternative:** run `gmail-docs-mcp` over HTTP as its own service (FastMCP supports it). That removes the subprocess but brings back the remote-server checks of EC-SEC-05 and EC-MCP-15. Not chosen for now.
 

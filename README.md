@@ -17,7 +17,10 @@ Summarize English Google Play Store reviews of the Groww app weekly and deliver 
 - **Phase 2 (privacy):** removes links, UPI IDs, IFSC codes, emails, phone numbers, PAN, long numbers, addresses, spelled-out numbers and names from titles and text, and deletes raw exports after ingestion.
 - **Phase 3 (review store):** SQLite locally, Postgres on Vercel; upserts with edit handling, the 12-week window, near-duplicate removal, retention and health checks.
 
-Next: the Gemini wrapper and analysis (Phases 4–8), then delivery, the Vercel deployment and the front end.
+- **Phase 4 (Gemini client):** one wrapper for every Gemini call (structured JSON output, checks, retries, token budget), versioned prompts, and `make check-llm` for a real test call.
+- **Front end:** a one-page Next.js dashboard (overview, detailed summary per theme, how users felt from their emojis, upload and run), with the Python API in `api/`. It shows example data until the pipeline produces pulses. [Design preview](https://claude.ai/artifact/8rHv6QTgrsXGC1k4Hun83f).
+
+Next: theme discovery and assignment, ranking, quotes and actions (Phases 5–8), then delivery and the weekly run.
 
 ## Development
 
@@ -30,6 +33,14 @@ make test       # pytest
 make lint       # ruff check + format check
 make format     # apply formatting and safe fixes
 make sample-data  # download the public review snapshot into data/raw/ (git-ignored)
+```
+
+### Front end
+
+```bash
+npm install
+python scripts/dev_api.py          # the Python API on port 8001 (set PULSE_TRIGGER_SECRET first)
+NEXT_PUBLIC_PULSE_DEMO=1 npm run dev   # http://localhost:3000, with example data until a pulse exists
 ```
 
 Tests run offline and need no credentials. To also run the store tests on Postgres, set `PULSE_TEST_DATABASE_URL` (for example `postgresql://localhost/pulse_test`); CI does this.
