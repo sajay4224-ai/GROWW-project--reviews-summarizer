@@ -46,6 +46,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import DatabaseError
 
+from pulse.config import Taxonomy
 from pulse.logs import get_logger
 from pulse.models import Review
 from pulse.weeks import IST, Week
@@ -86,6 +87,16 @@ assignments_table = Table(
     Column("theme_id", String(64)),  # null: unassigned
     Column("sentiment", String(16)),
     Column("prompt_version", String(32), nullable=False),
+)
+
+taxonomies_table = Table(
+    "taxonomies",
+    metadata,
+    Column("version", Integer, primary_key=True),
+    Column("record", Text, nullable=False),  # the Taxonomy as JSON
+    Column("created_ms", BigInteger, nullable=False),
+    # Set when a run finds too many unassigned reviews (EC-TH-06): the next run rediscovers.
+    Column("needs_rediscovery", Boolean, nullable=False, default=False),
 )
 
 runs_table = Table(
@@ -363,20 +374,93 @@ class ReviewStore:
                 conn.execute(insert(assignments_table), list(chunk))
         return len(values)
 
-    def assignments(self, taxonomy_version: int) -> dict[str, dict[str, Any]]:
+    def assignments(
+        self, taxonomy_version: int, review_ids: Iterable[str] | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Cached assignments for one taxonomy version, optionally only for some reviews."""
+        query = select(assignments_table).where(
+            assignments_table.c.taxonomy_version == taxonomy_version
+        )
         with self.engine.connect() as conn:
-            rows = conn.execute(
-                select(assignments_table).where(
-                    assignments_table.c.taxonomy_version == taxonomy_version
+            if review_ids is None:
+                return {r.review_id: dict(r._mapping) for r in conn.execute(query)}
+            result: dict[str, dict[str, Any]] = {}
+            for chunk in _chunks(list(review_ids)):
+                rows = conn.execute(query.where(assignments_table.c.review_id.in_(chunk)))
+                result.update({r.review_id: dict(r._mapping) for r in rows})
+            return result
+
+    def clear_old_assignments(self, review_ids: Iterable[str], keep_version: int) -> int:
+        """Delete assignments made under other taxonomy versions (EC-TH-11)."""
+        removed = 0
+        with self.engine.begin() as conn:
+            for chunk in _chunks(list(review_ids)):
+                result = conn.execute(
+                    delete(assignments_table).where(
+                        assignments_table.c.review_id.in_(chunk),
+                        assignments_table.c.taxonomy_version != keep_version,
+                    )
                 )
+                removed += result.rowcount or 0
+        return removed
+
+    # -- taxonomy versions
+
+    def latest_taxonomy(self) -> Taxonomy | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(taxonomies_table).order_by(taxonomies_table.c.version.desc()).limit(1)
+            ).first()
+        return Taxonomy.model_validate_json(row.record) if row else None
+
+    def taxonomy(self, version: int) -> Taxonomy | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(taxonomies_table).where(taxonomies_table.c.version == version)
+            ).first()
+        return Taxonomy.model_validate_json(row.record) if row else None
+
+    def save_taxonomy(self, taxonomy: Taxonomy) -> None:
+        """Store a taxonomy version. An existing version is replaced (examples may change)."""
+        values = {
+            "version": taxonomy.version,
+            "record": taxonomy.model_dump_json(),
+            "created_ms": _ms(datetime.now(tz=UTC)),
+            "needs_rediscovery": False,
+        }
+        with self.engine.begin() as conn:
+            conn.execute(
+                delete(taxonomies_table).where(taxonomies_table.c.version == taxonomy.version)
             )
-            return {r.review_id: dict(r._mapping) for r in rows}
+            conn.execute(insert(taxonomies_table), [values])
+
+    def needs_rediscovery(self, version: int) -> bool:
+        with self.engine.connect() as conn:
+            value = conn.execute(
+                select(taxonomies_table.c.needs_rediscovery).where(
+                    taxonomies_table.c.version == version
+                )
+            ).scalar()
+        return bool(value)
+
+    def set_needs_rediscovery(self, version: int, value: bool = True) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                update(taxonomies_table)
+                .where(taxonomies_table.c.version == version)
+                .values(needs_rediscovery=value)
+            )
 
     # -- reading
 
     def count(self) -> int:
         with self.engine.connect() as conn:
             return conn.execute(select(func.count()).select_from(reviews_table)).scalar_one()
+
+    def latest_review_date(self) -> datetime | None:
+        with self.engine.connect() as conn:
+            ms = conn.execute(select(func.max(reviews_table.c.review_date_ms))).scalar()
+        return _from_ms(ms) if ms is not None else None
 
     def reviews_between(self, start: datetime, end: datetime) -> list[Review]:
         """Reviews with ``start <= review_date < end``, oldest first."""

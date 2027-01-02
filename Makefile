@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: install test lint format sample-data check-llm
+.PHONY: install test lint format sample-data check-llm themes
 
 # Public snapshot of Groww Play Store reviews (28 Sep – 20 Dec 2026), see docs/decisions.md.
 SAMPLE_URL ?= https://raw.githubusercontent.com/somya-gupta0606/groww-review-intelligence/main/groww_reviews_final.csv
@@ -26,3 +26,6 @@ sample-data:
 
 check-llm:  ## one real Gemini test call (needs GEMINI_API_KEY)
 	$(PYTHON) -m pulse check-llm
+
+themes:  ## discover and assign themes for the newest week (needs GEMINI_API_KEY)
+	$(PYTHON) -m pulse themes

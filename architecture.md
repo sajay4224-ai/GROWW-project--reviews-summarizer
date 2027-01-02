@@ -209,7 +209,7 @@ The result is stored in the **review store**, keyed by `review_id`, so weekly ru
 
 - Input: a stratified sample of reviews from the window (balanced across ratings and weeks), plus the previous run's taxonomy if one exists.
 - Output: structured JSON, each theme with `id`, `name`, `description` and `example_review_ids`.
-- **Stability:** the previous taxonomy is passed in and the model is told to keep it unless the data clearly calls for a change. This keeps week-over-week trends comparable. The taxonomy is saved in `config/themes.json` and can also be pinned by hand.
+- **Stability:** the previous taxonomy is passed in and the model is told to keep it unless the data clearly calls for a change. This keeps week-over-week trends comparable. Taxonomy versions are kept in the review store; `config/themes.json` seeds the first one and can pin one by hand.
 - **Stable IDs:** theme IDs stay the same across versions when only the wording changes. A theme is never renamed silently; any change creates a new taxonomy version. (EC-TH-03)
 - **Checks:** the output schema caps the list at 5, and code rejects more than 5 themes, duplicate IDs or empty descriptions. Retry once with the error stated; then the run fails with `FAILED_ANALYSIS`. (EC-TH-01)
 - **New versions mid-window:** when the taxonomy changes, assignments made under older versions are invalidated and the window is reclassified. That run costs more, and the run record says why. (EC-TH-11)

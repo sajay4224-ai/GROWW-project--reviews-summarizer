@@ -20,7 +20,9 @@ Summarize English Google Play Store reviews of the Groww app weekly and deliver 
 - **Phase 4 (Gemini client):** one wrapper for every Gemini call (structured JSON output, checks, retries, token budget), versioned prompts, and `make check-llm` for a real test call.
 - **Front end:** a one-page Next.js dashboard (overview, detailed summary per theme, how users felt from their emojis, upload and run), with the Python API in `api/`. It shows example data until the pipeline produces pulses. [Design preview](https://claude.ai/artifact/8rHv6QTgrsXGC1k4Hun83f).
 
-Next: theme discovery and assignment, ranking, quotes and actions (Phases 5–8), then delivery and the weekly run.
+- **Phase 5 (themes):** discovery of at most 5 themes with stable, versioned IDs, and cached assignment of every review in batches, with the checks for invented or missing IDs, safety blocks, and unassigned, dominant or overlapping themes. `python -m pulse themes --estimate` shows the calls and tokens a run would use; `python -m pulse themes` runs it (needs `GEMINI_API_KEY`).
+
+Next: ranking and statistics, quotes and actions (Phases 6–8), then delivery and the weekly run.
 
 ## Development
 

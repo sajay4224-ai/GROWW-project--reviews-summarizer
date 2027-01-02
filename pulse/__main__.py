@@ -4,21 +4,34 @@ Commands so far:
 
 - ``check-llm``: check the Gemini credential and models, then make one small
   structured test call on two made-up reviews (plan Phase 4 exit criterion).
+- ``themes --week 2026-W51``: discover the taxonomy and assign themes to the
+  window's reviews, then print the report (no review text). ``--estimate``
+  prints the calls and tokens it would use, without calling Gemini.
+- ``check-assignments --week 2026-W51``: write 50 random assignments, with
+  their review text, to ``output/assignment-check.csv`` (git-ignored) for a
+  person to mark right or wrong (plan Phase 5 real-data check).
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
+import json
+import random
 import sys
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
 
-from pulse.config import ConfigError, load_settings
+from pulse.config import ConfigError, load_settings, load_taxonomy
 from pulse.credentials import MissingSecretError, load_gemini_credentials
 from pulse.llm import LlmClient, LlmError, OutputCheckError, Step, make_models_api, reviews_block
 from pulse.logs import configure_logging
 from pulse.prompts import load_prompt
+from pulse.store import ReviewStore, StoreError
+from pulse.themes import UNASSIGNED, ThemingError, estimate, theme_window
+from pulse.weeks import Week, WeekError
 
 # Made up for the test call: no real reviewer's text is sent.
 SAMPLE_REVIEWS = [
@@ -60,16 +73,88 @@ def check_llm() -> int:
     return 0
 
 
+def _latest_week(store: ReviewStore) -> Week:
+    """The newest week with reviews: the snapshot doesn't get new ones (decisions item 1)."""
+    latest = store.latest_review_date()
+    if latest is None:
+        raise ThemingError("the review store is empty; ingest an export first")
+    return Week.containing(latest)
+
+
+def themes(week_label: str | None, only_estimate: bool) -> int:
+    settings = load_settings()
+    with ReviewStore.open() as store:
+        week = Week.parse(week_label) if week_label else _latest_week(store)
+        window = store.window(week, settings.window.weeks)
+        if only_estimate:
+            stored = store.latest_taxonomy()
+            cached = 0
+            if stored is not None:
+                cached = len(
+                    store.assignments(stored.version, (r.review_id for r in window.for_theming))
+                )
+            print(json.dumps({"week": week.label, **estimate(window, settings, cached)}, indent=2))
+            return 0
+        credentials = load_gemini_credentials(settings.llm.backend)
+        llm = LlmClient(
+            settings.llm, make_models_api(credentials, settings.llm.step_timeout_seconds)
+        )
+        report = theme_window(store, window, llm, settings, load_taxonomy())
+        print(json.dumps({"week": week.label, **report.to_dict()}, indent=2))
+    return 0
+
+
+def check_assignments(week_label: str | None, count: int, out: Path) -> int:
+    settings = load_settings()
+    with ReviewStore.open() as store:
+        week = Week.parse(week_label) if week_label else _latest_week(store)
+        taxonomy = store.latest_taxonomy()
+        if taxonomy is None or not taxonomy.themes:
+            raise ThemingError("no taxonomy yet; run `python -m pulse themes` first")
+        window = store.window(week, settings.window.weeks)
+        by_id = {r.review_id: r for r in window.for_theming}
+        rows = store.assignments(taxonomy.version, by_id)
+        picked = random.Random(week.label).sample(sorted(rows), min(count, len(rows)))  # noqa: S311
+        names = {t.id: t.name for t in taxonomy.themes}
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["n", "stars", "review", "theme", "sentiment", "correct (y/n)"])
+            for n, review_id in enumerate(picked, start=1):
+                row, review = rows[review_id], by_id[review_id]
+                theme = names.get(row["theme_id"], UNASSIGNED)
+                writer.writerow([n, review.rating, review.text, theme, row["sentiment"] or "", ""])
+    print(f"Wrote {len(picked)} assignments (taxonomy v{taxonomy.version}) to {out}.")
+    print("Mark each row y or n; the target is at least 85% y. The file holds review text:")
+    print("it is git-ignored; delete it when you're done.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m pulse")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check-llm", help="check the Gemini credential and make one test call")
+    themes_cmd = sub.add_parser("themes", help="discover themes and assign them to the window")
+    themes_cmd.add_argument(
+        "--week", help="pulse week, such as 2026-W51 (default: newest with data)"
+    )
+    themes_cmd.add_argument(
+        "--estimate", action="store_true", help="only estimate calls and tokens"
+    )
+    check_cmd = sub.add_parser("check-assignments", help="write assignments for a person to check")
+    check_cmd.add_argument("--week", help="pulse week (default: newest with data)")
+    check_cmd.add_argument("--count", type=int, default=50)
+    check_cmd.add_argument("--out", type=Path, default=Path("output/assignment-check.csv"))
     args = parser.parse_args(argv)
     configure_logging("WARNING")
     try:
         if args.command == "check-llm":
             return check_llm()
-    except (ConfigError, MissingSecretError, LlmError) as exc:
+        if args.command == "themes":
+            return themes(args.week, args.estimate)
+        if args.command == "check-assignments":
+            return check_assignments(args.week, args.count, args.out)
+    except (ConfigError, MissingSecretError, LlmError, StoreError, ThemingError, WeekError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 2

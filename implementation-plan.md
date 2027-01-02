@@ -23,7 +23,7 @@ This plan builds the system described in [architecture.md](architecture.md), pha
 
 The effort figures are rough estimates for one developer, to help with planning. They assume the open decisions in Phase 0 are answered quickly.
 
-**Status:** Phases 0–4 are built, with tests passing in CI. Phase 13 (the front end) is built against example data and the API endpoints that exist so far; it fills in as Phases 5–10 land. It is numbered last because it was added later.
+**Status:** Phases 0–5 are built (Phases 4 and 5 still need their real-Gemini checks), with tests passing in CI. Phase 13 (the front end) is built against example data and the API endpoints that exist so far; it fills in as Phases 5–10 land. It is numbered last because it was added later.
 
 **Deployment:** the front end and the back end both run on **Vercel** (architecture §12). The pipeline stays a plain Python package, with the CLI for local use and thin Vercel functions in front of it.
 
@@ -267,9 +267,11 @@ All with a fake client that returns recorded responses:
 
 **Goal:** a stable taxonomy of at most 5 themes, and a cached theme for every themable review.
 
+**Status: built and tested with a fake Gemini; the real-data check is still to do** (needs `GEMINI_API_KEY`). Built: `pulse/themes.py`, prompts `discover@1` and `assign@1`, taxonomy versions in the review store (table `taxonomies`, seeded or pinned from `config/themes.json`), and the commands `python -m pulse themes [--week] [--estimate]` and `python -m pulse check-assignments`. On the snapshot's last week the window has 2,979 themable, de-duplicated reviews: an estimated 31 calls and about 206,000 tokens for the first run, a tenth of the run budget. Step 13's batch mode is left out: the run is small enough without it.
+
 ### Steps
 
-1. **Taxonomy model:** `Theme(id, name, description, example_review_ids)`, `Taxonomy(version, themes: max 5, created_at, prompt_version)`, stored in `config/themes.json`.
+1. **Taxonomy model:** `Theme(id, name, description, example_review_ids, key_terms)`, `Taxonomy(version, themes: max 5, created_at, prompt_version)`. Versions are kept in the review store; `config/themes.json` seeds the first one and pins one when `pinned: true` (nothing is written to `config/` at run time, as on Vercel).
 2. **Stratified sample:** about 300 themable reviews from the window, balanced across ratings and weeks.
 3. **Discovery prompt:** inputs are the sample, the previous taxonomy and the rules (at most 5 themes, mutually exclusive, fit for a stock and mutual fund app, keep existing themes unless clearly needed). The output schema caps the list at 5. (EC-TH-01, EC-TH-03)
 4. **Discovery checks:** at most 5 themes, unique IDs, non-empty descriptions. Retry once with the error; then fail. (EC-TH-01)
@@ -292,8 +294,8 @@ All with a fake client that returns recorded responses:
 
 ### Exit criteria
 
-- [ ] All tests pass.
-- [ ] The real-data check meets the 85% target. If not, tune the prompts (or move assignment to the Pro model), raise the prompt version and repeat.
+- [x] All tests pass.
+- [ ] The real-data check meets the 85% target: `python -m pulse themes`, then `python -m pulse check-assignments` writes 50 assignments to `output/assignment-check.csv` to mark. If not, tune the prompts (or move assignment to the Pro model), raise the prompt version and repeat.
 
 ---
 

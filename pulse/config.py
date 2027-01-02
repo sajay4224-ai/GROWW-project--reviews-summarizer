@@ -209,6 +209,14 @@ class Theme(_Strict):
     id: str
     name: Annotated[str, Field(min_length=1)]
     description: Annotated[str, Field(min_length=1)]
+    # Hashed review IDs (never a source ID) and a few words that mark the theme.
+    # Used by the overlap check (EC-TH-02); wording changes here don't make a new version.
+    example_review_ids: Annotated[
+        list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]], Field(max_length=5)
+    ] = []
+    key_terms: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=40)]], Field(max_length=10)
+    ] = []
 
     @field_validator("id")
     @classmethod
@@ -222,7 +230,19 @@ class Taxonomy(_Strict):
     version: Annotated[int, Field(ge=0)]
     pinned: bool
     prompt_version: str | None = None
+    created_at: str | None = None  # ISO 8601, set when discovery makes a version
     themes: Annotated[list[Theme], Field(max_length=5)]
+
+    def ids(self) -> list[str]:
+        return [t.id for t in self.themes]
+
+    def same_themes(self, other: Taxonomy) -> bool:
+        """True when IDs, names and descriptions match: examples and key terms don't count."""
+
+        def key(taxonomy: Taxonomy) -> list[tuple[str, str, str]]:
+            return sorted((t.id, t.name.strip(), t.description.strip()) for t in taxonomy.themes)
+
+        return key(self) == key(other)
 
     @field_validator("themes")
     @classmethod
