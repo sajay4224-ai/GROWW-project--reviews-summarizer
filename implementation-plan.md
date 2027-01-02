@@ -23,7 +23,7 @@ This plan builds the system described in [architecture.md](architecture.md), pha
 
 The effort figures are rough estimates for one developer, to help with planning. They assume the open decisions in Phase 0 are answered quickly.
 
-**Status:** Phases 0–8 are built (Phases 4–8 still need their real-Gemini checks), with tests passing in CI. Phase 13 (the front end) is built against example data and the API endpoints that exist so far; it fills in as Phases 5–10 land. It is numbered last because it was added later.
+**Status:** Phases 0–9 are built (Phases 4–8 still need their real-Gemini checks; Phase 9 is tested only against a fake server, as planned), with tests passing in CI. Phase 13 (the front end) is built against example data and the API endpoints that exist so far; it fills in as Phases 5–10 land. It is numbered last because it was added later.
 
 **Deployment:** the front end and the back end both run on **Vercel** (architecture §12). The pipeline stays a plain Python package, with the CLI for local use and thin Vercel functions in front of it.
 
@@ -412,6 +412,8 @@ All with a fake client that returns recorded responses:
 
 *Can start right after Phase 0, in parallel with Phases 1–8.*
 
+**Status: built and tested against the fake server; never pointed at a real Google account.** Built: `pulse/deliver.py`, `tests/fake_mcp_server.py` (on mcp 2.x, FastMCP is called `MCPServer`), `python -m pulse check-mcp`. Choices the plan left open: errors are matched anywhere in the server's message, because FastMCP wraps them ("Error executing tool …: Google API error 404 …"); a dropped connection during the append counts as `DOC_UNCERTAIN`, like a timeout; a timeout on the draft call is `PARTIAL`, with a note to check Gmail's drafts before resuming (which makes a new draft); the server's own log is not mixed into the pipeline's; and where `GOOGLE_TOKEN_JSON` is set (Vercel, GitHub Actions), it and `GOOGLE_CREDENTIALS_JSON` are written to owner-only files in a private temporary folder for the delivery only, then deleted (decision 10). A test confirms the server gets no other secrets, such as `GEMINI_API_KEY` or `DATABASE_URL`.
+
 ### Steps
 
 1. **MCP config** (`config/mcp.yaml`, architecture §6.3): the server command and its environment (token and client-secrets paths), start and call timeouts, the tool allowlist (`append_to_google_doc`, `create_gmail_draft`), the running document's ID or URL, and the recipient. The command comes only from this version-controlled file. (EC-SEC-05)
@@ -448,8 +450,8 @@ Against the fake server:
 
 ### Exit criteria
 
-- [ ] All fake-server tests pass.
-- [ ] The delivery code has never been pointed at a real Google account yet; that happens in Phase 11.
+- [x] All fake-server tests pass.
+- [x] The delivery code has never been pointed at a real Google account yet; that happens in Phase 11.
 
 ---
 

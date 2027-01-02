@@ -15,6 +15,9 @@ Commands so far:
 - ``run --dry-run [--week 2026-W51]``: the whole analysis (themes, ranking,
   quotes, actions) and the rendered pulse, saved to ``output/`` and printed.
   Nothing is delivered (plan Phase 8, milestone M2).
+- ``check-mcp``: start the gmail-docs-mcp server, run the pre-flight checks
+  (token file, server name, tools and their inputs) and print what it found.
+  Writes nothing to Docs or Gmail (plan Phase 9).
 - ``check-assignments --week 2026-W51``: write 50 random assignments, with
   their review text, to ``output/assignment-check.csv`` (git-ignored) for a
   person to mark right or wrong (plan Phase 5 real-data check).
@@ -32,8 +35,10 @@ from typing import Literal
 from pydantic import BaseModel
 
 from pulse.actions import ActionError, suggest_actions
-from pulse.config import ConfigError, load_settings, load_taxonomy
+from pulse.config import ConfigError, load_mcp_config, load_settings, load_taxonomy
 from pulse.credentials import MissingSecretError, load_gemini_credentials
+from pulse.deliver import DeliveryError
+from pulse.deliver import check as check_mcp_server
 from pulse.llm import LlmClient, LlmError, OutputCheckError, Step, make_models_api, reviews_block
 from pulse.logs import configure_logging
 from pulse.prompts import load_prompt
@@ -217,6 +222,19 @@ def run(week_label: str | None, dry_run: bool, out_dir: Path) -> int:
     return 0
 
 
+def check_mcp() -> int:
+    config = load_mcp_config()
+    found = check_mcp_server(config)
+    print(f"Server: {found.server_name}")
+    print(f"Tools: {', '.join(found.tools)}")
+    print(f"Allowlisted: {config.tools.docs_append}, {config.tools.create_draft} (inputs checked)")
+    print("Token file: present (not opened)")
+    print(f"Document: {config.docs.document_id}")
+    print(f"Drafts to: {', '.join(config.gmail.to)}")
+    print("Nothing was written.")
+    return 0
+
+
 def check_assignments(week_label: str | None, count: int, out: Path) -> int:
     settings = load_settings()
     with ReviewStore.open() as store:
@@ -262,6 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     run_cmd.add_argument("--week", help="pulse week (default: newest with data)")
     run_cmd.add_argument("--dry-run", action="store_true", help="analyse and render, no delivery")
     run_cmd.add_argument("--out", type=Path, default=Path("output"))
+    sub.add_parser("check-mcp", help="check the gmail-docs-mcp server without writing anything")
     check_cmd = sub.add_parser("check-assignments", help="write assignments for a person to check")
     check_cmd.add_argument("--week", help="pulse week (default: newest with data)")
     check_cmd.add_argument("--count", type=int, default=50)
@@ -279,11 +298,14 @@ def main(argv: list[str] | None = None) -> int:
             return insights(args.week)
         if args.command == "run":
             return run(args.week, args.dry_run, args.out)
+        if args.command == "check-mcp":
+            return check_mcp()
         if args.command == "check-assignments":
             return check_assignments(args.week, args.count, args.out)
     except (
         ActionError,
         ConfigError,
+        DeliveryError,
         LlmError,
         MissingSecretError,
         RenderError,

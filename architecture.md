@@ -364,9 +364,9 @@ Delivery uses the two tools of the team's MCP server that the pipeline needs (§
 - Body (plain text): the pulse, a link to the running document, and a short "please check before sending" list of any review flags (§3.11).
 - The server can't update a draft. If this week's run record already has a `draft_id`, a rerun doesn't create another one unless `--force-draft` is used. (EC-MCP-09)
 
-**Errors from the server.** The server reports problems as tool results marked as errors (`isError: true`), with a short message. The pipeline sorts them by that message:
+**Errors from the server.** The server reports problems as tool results marked as errors (`isError: true`), with a short message, which FastMCP may wrap ("Error executing tool …: Google API error 404 …"). The pipeline sorts them by what the message contains:
 
-| Message starts with | Meaning | Handling | Edge case |
+| Message contains | Meaning | Handling | Edge case |
 | --- | --- | --- | --- |
 | `Google authentication problem:` | No token, or the token is invalid or revoked | Stop at once, without retrying: "run `gmail-docs-mcp auth` again" | EC-MCP-02 |
 | `Google API error 404` / `403` | Wrong document ID, or no access to it | Stop with `FAILED_DOCS` and the fix | EC-MCP-08 |

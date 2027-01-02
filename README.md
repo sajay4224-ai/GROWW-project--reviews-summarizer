@@ -28,7 +28,9 @@ Summarize English Google Play Store reviews of the Groww app weekly and deliver 
 
 - **Phase 8 (rendering):** the pulse as plain text (for Docs and Gmail), Markdown and JSON, at most 250 words with trimming steps, header notes, a "How users felt" emoji line, and final checks (counts, shares, a PII scan). `python -m pulse run --dry-run` runs everything and saves the pulse to `output/` without delivering it (needs `GEMINI_API_KEY`).
 
-Next: delivery through the MCP server (Phase 9), then the weekly run.
+- **Phase 9 (delivery):** an MCP client for `gmail-docs-mcp` that appends the week's section to the running Google Doc in one call and creates a Gmail draft, with pre-flight checks, a tool allowlist that refuses `send_email`, retries for Google rate limits, `DOC_UNCERTAIN` and `PARTIAL` handling, and a record that stops duplicates. Tested against a fake server; `python -m pulse check-mcp` checks the real one once it is installed (Phase 11).
+
+Next: the orchestrator, run states and the `run` command (Phase 10), then deployment.
 
 ## Development
 

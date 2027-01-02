@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: install test lint format sample-data check-llm themes
+.PHONY: install test lint format sample-data check-llm themes check-mcp
 
 # Public snapshot of Groww Play Store reviews (28 Sep – 20 Dec 2026), see docs/decisions.md.
 SAMPLE_URL ?= https://raw.githubusercontent.com/somya-gupta0606/groww-review-intelligence/main/groww_reviews_final.csv
@@ -29,3 +29,6 @@ check-llm:  ## one real Gemini test call (needs GEMINI_API_KEY)
 
 themes:  ## discover and assign themes for the newest week (needs GEMINI_API_KEY)
 	$(PYTHON) -m pulse themes
+
+check-mcp:  ## start gmail-docs-mcp and run its pre-flight checks (writes nothing)
+	$(PYTHON) -m pulse check-mcp
